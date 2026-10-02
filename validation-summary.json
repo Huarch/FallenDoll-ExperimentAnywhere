@@ -1,0 +1,12 @@
+{
+  "version": "1.0",
+  "promoted_from": "0.2.2",
+  "native_binary_unchanged": true,
+  "native_sha256": "b730fe9256acc10f19a5b6557e24472c1e4d5c69f74e16e1d4c56ee6b6172b3e",
+  "native_fixture_checks": 80,
+  "lua_fixture_checks": 39,
+  "mod_installer_fixture_checks": 16,
+  "desktop_test": "User reported v0.2.2 tested without issues on 2026-10-03.",
+  "complete_pose_coverage_verified": false,
+  "vr_verified": false
+}

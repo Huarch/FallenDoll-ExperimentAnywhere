@@ -1,0 +1,13 @@
+{
+  "mod_name": "fd_experiment_anywhere",
+  "version": "1.0",
+  "exe_sha256": "290760a7b8c57d4a841fb3484f3159aec8f3164cb9a797e185c60f851b51f57d",
+  "pak02_sha256": "1bd834d1bd5992e8c65436b21687527a53c3ad2e58aa7651e877a876738978ea",
+  "ue4ss_sha256": "fe439e413adeb048b38243a0e3ea878459b7f879237e20b56845ea121f5316e5",
+  "payload": {
+    "Scripts\\main.lua": "01686151935e64ae04c4a820476cefff2105a5e7465fb2c28cc5afd0ff297306",
+    "Scripts\\fd_experiment_anywhere_v04.dll": "b730fe9256acc10f19a5b6557e24472c1e4d5c69f74e16e1d4c56ee6b6172b3e",
+    "LICENSE-UE4SS.txt": "99e1d8f8b7cb68e8b2313380ae3b0c8115e39dfbc443fcf21fd67ab74ce1d57e",
+    "LICENSE-MINHOOK.txt": "d5c2224982b0b95a16b098a561335fa93f3eaf4d0aa964b7843edb986df78dc8"
+  }
+}
