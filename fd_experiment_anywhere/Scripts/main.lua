@@ -115,18 +115,43 @@ local selection_reported=false
 local native_ready=false
 local entries={}
 local child_bindings={}
+local selection_snapshot
+local card_check_budget=4
 local stable_token,stable_count
+local card_signals=false
+if type(NotifyOnNewObject)=='function' then
+    -- Register from the Mod's startup thread. The callback only invalidates
+    -- discovery; never read a partly constructed UObject or invoke AS code.
+    local okay=pcall(NotifyOnNewObject,'/Script/Angelscript.U_UI_SelectMoodPose',function()
+        entries.U_UI_SelectMoodPose=nil
+        -- A newly constructed UObject can reuse an address. Force fresh native
+        -- serial identities even if its serialized pointer list is unchanged.
+        child_bindings={};published_selection=nil;selection_snapshot=nil
+    end)
+    card_signals=okay
+end
 local function objects(class)
     local now=os.time()
     local entry=entries[class]
-    local lifetime=entry and next(entry.objects)==nil and 1 or 2
-    if entry and now>=entry.time and now-entry.time<lifetime then
+    -- World/map reset and invalid objects refresh actor bindings. Stable world
+    -- managers need no periodic full-object scan. New card construction
+    -- invalidates their list; older runtimes retain bounded two-second discovery.
+    local lifetime=false
+    if class=='U_UI_SelectMoodPose' and not card_signals then lifetime=2 end
+    if entry and next(entry.objects)==nil and class~='U_UI_SelectMoodPose' then lifetime=1 end
+    if entry and now>=entry.time and (lifetime==false or now-entry.time<lifetime) then
+        -- Native serial checks guard stale card pointers immediately. The
+        -- bounded observer below discovers invalid cards; do not walk the
+        -- complete card cache simply to validate it again on every tick.
+        if class=='U_UI_SelectMoodPose' and card_signals then return entry.objects end
         local alive=true
         for _,object in pairs(entry.objects) do if not valid(object) then alive=false;break end end
         if alive then return entry.objects end
     end
     local okay,list=pcall(FindAllOf,class)
-    if not okay or type(list)~='table' then entries[class]=nil;return nil end
+    if not okay then entries[class]=nil;return nil end
+    if list==nil then list={} end
+    if type(list)~='table' then entries[class]=nil;return nil end
     entries[class]={time=now,objects=list}
     return list
 end
@@ -142,9 +167,7 @@ local function resolve()
     local extra={library='/Script/Engine.Default__GameplayStatics',
         pawn='/Script/Engine.GameplayStatics:GetPlayerPawn',
         camera='/Script/Engine.GameplayStatics:GetPlayerCameraManager',
-        group_class='/Script/UMG.CanvasPanel',
-        child_count='/Script/UMG.PanelWidget:GetChildrenCount',
-        child_at='/Script/UMG.PanelWidget:GetChildAt'}
+        group_class='/Script/UMG.CanvasPanel'}
     for key,path in pairs(extra) do
         local okay,object=pcall(StaticFindObject,path)
         if not okay or not valid(object) then return false,path end
@@ -182,7 +205,7 @@ local function publish(manager,camera,pawn)
     return true
 end
 local function reset()
-    entries={};child_bindings={};published=nil;published_selection=nil;selection_refreshed_at=nil;selection_refresh_error=nil;stable_token=nil;stable_count=0
+    entries={};child_bindings={};selection_snapshot=nil;published=nil;published_selection=nil;selection_refreshed_at=nil;selection_refresh_error=nil;stable_token=nil;stable_count=0
     if static_ready and initial and not stopped then
         local okay,problem=publish(nil,nil,nil)
         if not okay then report('waiting: '..tostring(problem)) end
@@ -194,44 +217,60 @@ local function image_child(image,group,name)
         local full=image:GetFullName()
         return type(full)=='string' and full:match('[%.: ]([^%.: ]+)$')==name
             and address(image:GetClass())==address(slots[17])
-            and address(slots[18](image))==address(group)
+            and valid(image.Slot) and address(image.Slot.Parent)==address(group)
     end)
     return okay and result==true
 end
-local function visual_children(card,now)
+local function visual_children(card)
     local pointer=address(card)
     local okay,group,lock=pcall(function() return card.LockGroup,card.img_Lock end)
     if not okay or not actual(group) then child_bindings[pointer]=nil;return 0,0 end
     local typed,is_panel=pcall(function() return address(group:GetClass())==address(functions.group_class) end)
     if not typed or not is_panel then child_bindings[pointer]=nil;return 0,0 end
     local group_address=address(group)
+    -- Read the reflected panel slots, rather than dispatching GetChildAt and
+    -- GetParent through ProcessEvent (and every installed Mod's callbacks).
+    -- GetArrayNum and array indexing are UE4SS readers, not game UFunctions.
+    local scanned,children,signature=pcall(function()
+        local panel_slots=group.Slots
+        local count=panel_slots:GetArrayNum()
+        if type(count)~='number' or count~=math.floor(count) or count<0 or count>64 then
+            error('panel slot count exceeds bound')
+        end
+        local result,parts={},{}
+        for index=1,count do
+            local slot=panel_slots[index]
+            if not valid(slot) or address(slot.Parent)~=group_address then error('invalid panel slot') end
+            local child=slot.Content
+            if not valid(child) or address(child.Slot)~=address(slot) then error('invalid panel content') end
+            result[#result+1]=child
+            parts[#parts+1]=string.format('%x:%x',address(slot),address(child))
+        end
+        return result,table.concat(parts,',')
+    end)
+    if not scanned then child_bindings[pointer]=nil;return 0,0 end
     local entry=child_bindings[pointer]
     if entry and entry.card==card and entry.group_address==group_address
-        and now>=entry.time and now-entry.time<2
+        and entry.signature==signature
         and image_child(entry.lock,group,'img_Lock')
         and image_child(entry.mask,group,'NotOpen_1')
         and address(lock)==address(entry.lock) then
         return address(entry.lock),address(entry.mask)
     end
-    -- Only enumerate this card's bounded panel. No global image scan or AS call.
+    -- A changed slot list invalidates the binding immediately, including pooled
+    -- cards whose mask is replaced while the panel object remains alive.
     local found_lock,mask
-    local scanned,count=pcall(function() return functions.child_count(group) end)
-    if scanned and type(count)=='number' and count==math.floor(count) and count>=0 and count<=64 then
-        for index=0,count-1 do
-            local read,child=pcall(functions.child_at,group,index)
-            if read then
-                if image_child(child,group,'img_Lock') then
-                    if found_lock then found_lock=false;break end
-                    found_lock=child
-                elseif image_child(child,group,'NotOpen_1') then
-                    if mask then mask=false;break end
-                    mask=child
-                end
-            end
+    for _,child in ipairs(children) do
+        if image_child(child,group,'img_Lock') then
+            if found_lock then found_lock=false;break end
+            found_lock=child
+        elseif image_child(child,group,'NotOpen_1') then
+            if mask then mask=false;break end
+            mask=child
         end
     end
     if found_lock and mask and address(found_lock)==address(lock) then
-        child_bindings[pointer]={card=card,group_address=group_address,time=now,lock=found_lock,mask=mask}
+        child_bindings[pointer]={card=card,group_address=group_address,signature=signature,lock=found_lock,mask=mask}
         return address(found_lock),address(mask)
     end
     child_bindings[pointer]=nil
@@ -240,29 +279,64 @@ local function visual_children(card,now)
 end
 local function publish_selection(world)
     if not initial or not native_ready or not valid(world) then return false end
-    local pointers,seen,cards={},{},{}
     local world_address=address(world)
     local widgets=objects('U_UI_SelectMoodPose')
     if not widgets then return false,'pose widget query unavailable' end
-    for _,widget in pairs(widgets) do
-        if actual(widget) and address(world_of(widget))==world_address then
-            local pointer=address(widget)
-            if pointer~=0 and not seen[pointer] then
-                seen[pointer]=true;pointers[#pointers+1]=pointer;cards[pointer]=widget
-                if #pointers>2048 then return false,'selection widget count exceeds native bound' end
+    local snapshot=selection_snapshot
+    if not snapshot or snapshot.world~=world_address or snapshot.widgets~=widgets then
+        local pointers,seen,cards={},{},{}
+        for _,widget in pairs(widgets) do
+            if actual(widget) and address(world_of(widget))==world_address then
+                local pointer=address(widget)
+                if pointer~=0 and not seen[pointer] then
+                    seen[pointer]=true;pointers[#pointers+1]=pointer;cards[pointer]=widget
+                    if #pointers>2048 then return false,'selection widget count exceeds native bound' end
+                end
             end
         end
+        for pointer in pairs(child_bindings) do if not seen[pointer] then child_bindings[pointer]=nil end end
+        table.sort(pointers)
+        snapshot={world=world_address,widgets=widgets,pointers=pointers,cards=cards,visuals={},cursor=1,changed=true}
+        -- Initial bindings are resolved once. Stable polling below is bounded;
+        -- increasing the card catalogue no longer increases each tick's work.
+        for _,pointer in ipairs(pointers) do
+            local lock,mask=visual_children(cards[pointer])
+            snapshot.visuals[pointer]={lock,mask}
+        end
+        selection_snapshot=snapshot
+    else
+        local count=#snapshot.pointers
+        for _=1,math.min(count,card_check_budget) do
+            local pointer=snapshot.pointers[snapshot.cursor]
+            if not valid(snapshot.cards[pointer]) then
+                entries.U_UI_SelectMoodPose=nil;selection_snapshot=nil
+                return publish_selection(world)
+            end
+            if address(world_of(snapshot.cards[pointer]))~=world_address then
+                selection_snapshot=nil
+                return publish_selection(world)
+            end
+            local lock,mask=visual_children(snapshot.cards[pointer])
+            local old=snapshot.visuals[pointer]
+            if old[1]~=lock or old[2]~=mask then snapshot.changed=true end
+            snapshot.visuals[pointer]={lock,mask}
+            snapshot.cursor=snapshot.cursor%count+1
+        end
     end
-    for pointer in pairs(child_bindings) do if not seen[pointer] then child_bindings[pointer]=nil end end
-    table.sort(pointers)
+    local pointers=snapshot.pointers
     local now=os.time()
-    local payload=string.format('FD_SCENE_2 %s %s %d\n',initial.pid,initial.created,#pointers)
-    for _,pointer in ipairs(pointers) do
-        local lock,mask=visual_children(cards[pointer],now)
-        payload=payload..string.format('%x %x %x\n',pointer,lock,mask)
+    local payload=snapshot.payload
+    if snapshot.changed or not payload then
+        local parts={string.format('FD_SCENE_2 %s %s %d\n',initial.pid,initial.created,#pointers)}
+        for _,pointer in ipairs(pointers) do
+            local children=snapshot.visuals[pointer]
+            parts[#parts+1]=string.format('%x %x %x\n',pointer,children[1],children[2])
+        end
+        payload=table.concat(parts);snapshot.payload=payload;snapshot.changed=false
     end
     if payload==published_selection and selection_refreshed_at
-        and now>=selection_refreshed_at and now-selection_refreshed_at<2 then
+        and now>=selection_refreshed_at
+        and (selection_refresh_error==nil or now-selection_refreshed_at<2) then
         return selection_refresh_error==nil,selection_refresh_error
     end
     if payload~=published_selection then
@@ -276,8 +350,9 @@ local function publish_selection(world)
         if not renamed then return false,'selection publication failed: '..tostring(why) end
         published_selection=payload
     end
-    -- Rate limit attempts as well as successes. Re-observe an unchanged list
-    -- without rewriting it so original UI refresh/pooling cannot retain a lock.
+    -- Publish changed bindings only. Native SetLock and exact-card ProcessEvent
+    -- callbacks already correct the game's updates to known/pool-reused cards.
+    -- A failed export retries with a bounded delay; no periodic batch refresh.
     selection_refreshed_at=now
     -- This zero-argument export performs class/ownership/scene checks itself.
     -- It produces no scene-status response and never invokes AS from Lua.
@@ -334,7 +409,7 @@ local function observe()
     if manager then
         local token=table.concat({address(world),address(manager),address(camera),address(pawn)},':')
         if token~=stable_token then
-            stable_token=token;stable_count=1;child_bindings={};published_selection=nil;selection_refreshed_at=nil;selection_refresh_error=nil
+            stable_token=token;stable_count=1;child_bindings={};selection_snapshot=nil;published_selection=nil;selection_refreshed_at=nil;selection_refresh_error=nil
             local cleared,problem=publish(nil,nil,nil)
             if not cleared then report('waiting: '..tostring(problem));return end
             report('waiting for a stable local experiment preview scene');return
@@ -387,4 +462,4 @@ LoopAsync(1000,function()
     end)
     return false
 end)
-log('v1.0 startup observer armed; native loading deferred; default enabled; no shortcuts')
+log('v1.0.4 startup observer armed; card discovery='..(card_signals and 'construction signals' or 'two-second fallback')..'; steady child-check budget=4; changed-bindings-only refresh; default enabled; no shortcuts')

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent
 MAIN = ROOT / 'fd_experiment_anywhere/Scripts/main.lua'
 MOCK = r'''
 now=100;phase='active';native_error='waiting_for_bind';native_ready=false
-static_calls=0;find_calls=0;bind_calls=0;engine_calls=0;queued=0;loadlib_calls=0;refresh_calls=0;selection_writes=0;refresh_times={};child_scans=0;parent_reads=0
+static_calls=0;find_calls=0;bind_calls=0;engine_calls=0;queued=0;loadlib_calls=0;refresh_calls=0;selection_writes=0;refresh_times={};child_scans=0;parent_reads=0;slot_reads=0
 delay_queue=false;process_changed=false;fail_bind=false;fail_native=false
 fail_status_write=false;fail_status_remove=false;fail_refresh=false;selection_empty=false;selection_large=false;selection_query_error=false
 local next_address=4096
@@ -37,6 +37,11 @@ card1=object('UI_SelectMoodPose_C live1',world1)
 card2=object('UI_SelectMoodPose_C live2',world1)
 old_card=object('UI_SelectMoodPose_C retired',world2)
 default_card=object('UI_SelectMoodPose_C Default__UI_SelectMoodPose_C',world1)
+world_reads=0
+for _,card in ipairs({card1,card2,old_card,default_card}) do
+  local original=card.GetWorld
+  card.GetWorld=function(self) world_reads=world_reads+1;return original(self) end
+end
 image_class=object('/Script/UMG.Image')
 panel_class=object('/Script/UMG.CanvasPanel')
 other_class=object('/Script/UMG.TextBlock')
@@ -49,6 +54,42 @@ hint1=object('Overlay card1.LockGroup.LockGroupTextTip',world1)
 for _,image in ipairs({lock1,mask1}) do image.class=image_class;image.parent=group1 end
 for _,image in ipairs({lock2,mask2}) do image.class=image_class;image.parent=group2 end
 group1.children={mask1,lock1,hint1};group2.children={mask2,lock2}
+hint1.parent=group1;hint1.class=other_class
+local function panel_slots(group)
+  return setmetatable({GetArrayNum=function() slot_reads=slot_reads+1;return #group.children end},
+    {__index=function(self,index)
+      local child=group.children[index]
+      if not child then return nil end
+      if not child.Slot then
+        local slot=object('PanelSlot '..child.name,world1)
+        slot.Content=child
+        setmetatable(slot,{__index=function(self,key) if key=='Parent' then return child.parent end end})
+        child.Slot=slot
+      end
+      return child.Slot
+    end})
+end
+group1.Slots=panel_slots(group1);group2.Slots=panel_slots(group2)
+function replace_mask()
+  mask1=object('Image card1.LockGroup.NotOpen_1',world1)
+  mask1.class=image_class;mask1.parent=group1
+  group1.children={mask1,lock1,hint1}
+end
+function add_dense_cards(count)
+  dense_cards={card1,card2};known_cards={[card1.address]=true,[card2.address]=true}
+  for i=3,count do
+    local card=object('UI_SelectMoodPose_C dense'..i,world1)
+    local group=object('CanvasPanel dense'..i..'.LockGroup',world1);group.class=panel_class
+    local lock=object('Image dense'..i..'.LockGroup.img_Lock',world1)
+    local mask=object('Image dense'..i..'.LockGroup.NotOpen_1',world1)
+    for _,child in ipairs({lock,mask}) do child.class=image_class;child.parent=group end
+    group.children={lock,mask};group.Slots=panel_slots(group)
+    card.LockGroup=group;card.img_Lock=lock;card.IsNoOwnCard=0
+    local original=card.GetWorld
+    card.GetWorld=function(self) world_reads=world_reads+1;return original(self) end
+    dense_cards[#dense_cards+1]=card;known_cards[card.address]=true
+  end
+end
 card1.LockGroup=group1;card1.img_Lock=lock1;card1.IsNoOwnCard=0
 card2.LockGroup=group2;card2.img_Lock=lock2;card2.IsNoOwnCard=1
 selection_large_cards={}
@@ -89,8 +130,10 @@ FindAllOf=function(class)
   if class=='U_GlobalInstance' then return {instance} end
   if class=='U_UI_SelectMoodPose' then
     if selection_query_error then error('fixture pose query unavailable') end
+    if selection_nil then return nil end
     if selection_empty then return {} end
     if selection_large then return selection_large_cards end
+    if dense_cards then return dense_cards end
     return {card2,old_card,card1,default_card,card1}
   end
   assert(class=='A_ClientHPreviewManager')
@@ -99,6 +142,11 @@ FindAllOf=function(class)
   return {old_manager,default_manager,manager}
 end
 RegisterHook=function() error('No RegisterHook permitted on Func=0') end
+NotifyOnNewObject=function(path,callback)
+  assert(path=='/Script/Angelscript.U_UI_SelectMoodPose')
+  if notification_unavailable then error('fixture notification unavailable') end
+  card_created=callback
+end
 RegisterLoadMapPostHook=function(callback) map_callback=callback end
 LoopAsync=function(delay,callback) assert(delay==1000);loop_callback=callback end
 ExecuteInGameThread=function(callback)
@@ -173,7 +221,7 @@ package.loadlib=function(path,symbol)
     end
     assert(#selection_slots==count)
     for i,p in ipairs(selection_slots) do
-      assert(p==card1.address or p==card2.address)
+      assert(p==card1.address or p==card2.address or (known_cards and known_cards[p]))
       if i>1 then assert(selection_slots[i-1]<p) end
     end
     assert(card1.IsNoOwnCard==0 and card2.IsNoOwnCard==1)
@@ -222,11 +270,10 @@ with temp:
     initial_queries, initial_statics = g.find_calls, g.static_calls
     for _ in range(20): step(lua)
     assert g.bind_calls == 1 and g.static_calls == initial_statics
-    assert g.find_calls - initial_queries <= 33
-    assert g.refresh_calls == 11 and len(g.selection_slots)==2 and g.selection_writes==1
-    for index in range(2,len(g.refresh_times)+1):
-        assert g.refresh_times[index]-g.refresh_times[index-1]>=2
-    checks.append('Stable active binding publishes sorted unique current-world widgets once; unchanged list refreshes at most every two seconds with no repeated file writes')
+    assert g.find_calls == initial_queries
+    assert g.refresh_calls == 1 and len(g.selection_slots)==2 and g.selection_writes==1
+    assert g.parent_reads==g.child_scans==0
+    checks.append('Twenty stable polls perform zero UMG UFunction reads and zero repeated native card refreshes; changed binding still publishes immediately')
     checks.append('Only current-world manager/local pawn/camera bind; defaults and retired worlds excluded; immutable reflection resolves once; unchanged bind writes suppressed')
     g.map_callback()
     previous_refreshes=g.refresh_calls
@@ -273,6 +320,7 @@ for phase in ('empty', 'ambiguous', 'engine_error'):
         assert lua.globals().last_slots is None and lua.globals().loadlib_calls == 0
         assert not any('candidate bound' in message for message in messages)
         lua.globals().phase = 'active'
+        lua.globals().map_callback()
         step(lua, 2)
         assert lua.globals().loadlib_calls == 0
         step(lua)
@@ -380,6 +428,7 @@ with temp:
     assert lua.globals().refresh_calls == 1 and len(lua.globals().selection_slots)==0
     assert not any('panel observer submitted' in message for message in messages)
     lua.globals().selection_empty=False
+    lua.globals().card_created()
     step(lua,2)
     assert lua.globals().refresh_calls == 2 and len(lua.globals().selection_slots)==2
     lua.globals().card1.world=lua.globals().world2
@@ -387,6 +436,47 @@ with temp:
     assert lua.globals().refresh_calls == 3 and len(lua.globals().selection_slots)==1
     assert sum('panel observer submitted' in message for message in messages)==1
     checks.append('Late panel widgets and changed world membership refresh only changed lists; panel submission log appears once')
+
+temp, lua, messages = fixture(selection_nil=True)
+with temp:
+    step(lua);step(lua)
+    assert lua.globals().refresh_calls == 1 and len(lua.globals().selection_slots)==0
+    before=lua.globals().find_calls
+    for _ in range(20):step(lua)
+    assert lua.globals().refresh_calls == 1
+    assert lua.globals().find_calls-before <= 10
+    lua.globals().selection_nil=False
+    lua.globals().card_created()
+    step(lua,2)
+    assert len(lua.globals().selection_slots)==2
+    checks.append('UE4SS nil card result cached until card construction; unchanged empty list is exported once; late panel cards still discovered')
+
+temp, lua, messages = fixture(notification_unavailable=True,selection_nil=True)
+with temp:
+    step(lua);step(lua)
+    before=lua.globals().find_calls
+    for _ in range(20):step(lua)
+    assert lua.globals().find_calls-before == 10,(lua.globals().find_calls-before,messages)
+    lua.globals().selection_nil=False
+    step(lua,2)
+    assert len(lua.globals().selection_slots)==2
+    checks.append('Unavailable construction notification retains two-second discovery and recovers late cards without relying on events')
+
+temp, lua, messages = fixture()
+with temp:
+    step(lua);step(lua)
+    g=lua.globals();before=g.find_calls
+    for _ in range(20):step(lua)
+    assert g.find_calls==before
+    g.card_created();g.card_created();g.card_created()
+    step(lua);assert g.find_calls==before+1
+    assert g.refresh_calls==2
+    g.card1.alive=False
+    step(lua);assert g.find_calls==before+2
+    assert len(g.selection_slots)==1
+    g.card1.alive=True;g.card_created();step(lua)
+    assert len(g.selection_slots)==2
+    checks.append('Stable experiment performs no global discovery; construction bursts coalesce and renew native identities even with reused pointer payload; dead and later recreated cards recover')
 
 for options in ({'selection_large': True}, {'selection_query_error': True}):
     temp, lua, messages = fixture(**options)
@@ -450,8 +540,9 @@ with temp:
     step(lua)
     assert g.child_scans==scans and g.refresh_calls==1 and g.selection_writes==1
     step(lua)
-    assert g.child_scans==scans+2 and g.refresh_calls==2 and g.selection_writes==1
-    checks.append('FD_SCENE_2 binds20 and publishes exact image triples; two-second child cache revalidates parents without ownership or hint edits')
+    assert g.child_scans==scans and g.refresh_calls==1 and g.selection_writes==1
+    assert g.parent_reads==0 and g.slot_reads>0
+    checks.append('FD_SCENE_2 binds20 and exact image triples; reflected slots validate child membership without dispatching any UMG UFunction')
 
 for corruption in ('wrong_name','wrong_class','wrong_panel_class','wrong_parent','wrong_card_field','incomplete','duplicate','oversized','getter_error'):
     temp,lua,messages=fixture()
@@ -473,7 +564,7 @@ for corruption in ('wrong_name','wrong_class','wrong_panel_class','wrong_parent'
         assert g.native_ready and triple(lua,g.card1)==(g.card1.address,0,0)
         assert triple(lua,g.card2)==(g.card2.address,g.lock2.address,g.mask2.address)
         assert g.card2.IsNoOwnCard==1
-        if corruption=='wrong_panel_class': assert g.child_scans==1
+        assert g.child_scans==g.parent_reads==0
         checks.append(f'Unsafe/incomplete visual binding {corruption} submits card,0,0 and preserves functional selection and other card')
 
 temp,lua,messages=fixture()
@@ -506,14 +597,65 @@ with temp:
     step(lua,2)
     assert triple(lua,g.card1)==(g.card1.address,g.lock1.address,g.mask1.address)
     lua.globals().map_callback()
-    scans=g.child_scans
+    reads=g.slot_reads
     step(lua)
     assert not g.native_ready
     step(lua)
-    assert g.child_scans>scans and g.loadlib_calls==4
+    assert g.slot_reads>reads and g.loadlib_calls==4
     assert triple(lua,g.card1)==(g.card1.address,g.lock1.address,g.mask1.address)
     checks.append('Late mask discovery completes visual publication; map reset clears child cache and requires two stable observations without helper reload')
 
-result = {'passed': True, 'game_used': False, 'native_status_simulated': True, 'checks': checks}
+temp,lua,messages=fixture()
+with temp:
+    step(lua);step(lua)
+    g=lua.globals();previous_mask=g.mask1.address
+    g.replace_mask();step(lua)
+    assert g.mask1.address!=previous_mask
+    assert triple(lua,g.card1)==(g.card1.address,g.lock1.address,g.mask1.address)
+    assert g.refresh_calls==2 and g.selection_writes==2
+    step(lua)
+    assert g.refresh_calls==2 and g.parent_reads==g.child_scans==0
+    checks.append('Same-size panel child replacement publishes new mask immediately; unchanged replacement never repeats native refresh')
+
+temp,lua,messages=fixture()
+with temp:
+    step(lua);step(lua)
+    g=lua.globals()
+    g.mask1.Slot.Content=g.lock1
+    step(lua)
+    assert triple(lua,g.card1)==(g.card1.address,0,0)
+    assert triple(lua,g.card2)==(g.card2.address,g.lock2.address,g.mask2.address)
+    g.mask1.Slot.Content=g.mask1
+    step(lua)
+    assert triple(lua,g.card1)==(g.card1.address,g.lock1.address,g.mask1.address)
+    checks.append('Inconsistent slot/content back-reference fails closed for visuals and recovers without affecting selection or another card')
+
+workloads=[]
+for count in (20,100):
+    temp,lua,messages=fixture()
+    with temp:
+        lua.globals().add_dense_cards(count)
+        step(lua);step(lua)
+        g=lua.globals();initial_slot_reads=g.slot_reads
+        assert initial_slot_reads==count
+        start_reads=g.world_reads;start_queries=g.find_calls
+        for _ in range(25):
+            reads=g.slot_reads
+            step(lua)
+            assert g.slot_reads-reads==4
+        assert g.world_reads-start_reads==100
+        assert g.find_calls==start_queries and g.refresh_calls==1 and g.selection_writes==1
+        # Dirty card near the tail is visited in a bounded round-robin cycle.
+        tail=g.dense_cards[count]
+        tail.img_Lock.parent=g.group1
+        for _ in range((count+3)//4):step(lua)
+        assert triple(lua,tail)==(tail.address,0,0)
+        tail.img_Lock.parent=tail.LockGroup
+        for _ in range((count+3)//4):step(lua)
+        assert triple(lua,tail)[1]==tail.img_Lock.address
+        workloads.append({'cards':count,'steady_ticks':25,'slot_checks':100,'world_checks':100,'global_queries':0,'unchanged_native_refreshes':0,'initial_slot_checks':initial_slot_reads})
+checks.append('20 and 100 card catalogues both perform exactly four slot/world checks per stable tick; unchanged payload never republishes; tail corruption/recovery completes within bounded cycle')
+
+result = {'passed': True, 'game_used': False, 'native_status_simulated': True, 'checks': checks,'scan_workloads':workloads}
 (ROOT / 'scene-lua-verification.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
 print(f'Passed {len(checks)} actual Lua observer checks; no game process used')

@@ -28,7 +28,7 @@ def main():
         raise ValueError('main.lua does not reference the helper shipped in this package')
     manifest = {
         'mod_name': MOD,
-        'version': '1.0',
+        'version': '1.0.4',
         'exe_sha256': '290760a7b8c57d4a841fb3484f3159aec8f3164cb9a797e185c60f851b51f57d',
         'pak02_sha256': '1bd834d1bd5992e8c65436b21687527a53c3ad2e58aa7651e877a876738978ea',
         'ue4ss_sha256': 'fe439e413adeb048b38243a0e3ea878459b7f879237e20b56845ea121f5316e5',
@@ -41,7 +41,7 @@ def main():
     members = [(name, ROOT / name) for name in DOCS]
     members.extend((f'{MOD}/{relative}', ROOT / MOD / relative) for relative in PAYLOAD)
     (ROOT / 'dist').mkdir(exist_ok=True)
-    output = ROOT / 'dist/FDExperimentAnywhere-Playtest-v1.0.zip'
+    output = ROOT / 'dist' / ('FDExperimentAnywhere-Playtest-v' + manifest['version'] + '.zip')
     with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name, path in members:
             archive.write(path, name)

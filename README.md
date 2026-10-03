@@ -1,4 +1,4 @@
-# Fallen Doll Experiment Anywhere · v1.0
+# Fallen Doll Experiment Anywhere · v1.0.4
 
 Playtest 独立 Mod，安装后默认开启，无快捷键。
 
@@ -10,7 +10,7 @@ Playtest 独立 Mod，安装后默认开启，无快捷键。
 
 ## 安装
 
-从 [v1.0 Release](https://github.com/Huarch/FallenDoll-ExperimentAnywhere/releases/tag/v1.0) 下载完整包 `FDExperimentAnywhere-Playtest-v1.0-with-UE4SS.zip`，解压后执行：
+解压提供的完整包 `FDExperimentAnywhere-Playtest-v1.0.4-with-UE4SS.zip`，执行：
 
 ```powershell
 .\Install-UE4SS.ps1
@@ -20,6 +20,22 @@ Playtest 独立 Mod，安装后默认开启，无快捷键。
 已有兼容 UE4SS 可下载仅 Mod 包并执行第二步。自定义游戏目录时，两条命令均添加 `-GameRoot '游戏根目录'`。安装程序保留已有 UE4SS 设置和其他 Mod；需要更新运行库时先手动关闭游戏，安装后手动启动。
 
 只更新 Mod 时可使用 `-StageForNextLaunch`，下次手动重启生效。
+
+## v1.0.4 更新
+
+稳定卡片列表与提交内容复用缓存，每轮最多复核四张卡片内部控件，减少卡片数量增加时的周期检查开销。首次发现、新建卡片或换图时仍需要初始化列表。原生 Hook 和放置规则保持原版本，实际性能需手动重启验证。
+
+## v1.0.3 更新
+
+取消未变化卡片的两秒集中刷新，卡片内部检查改为只读属性读取。新增卡片或控件变化时提交绑定，原生 Hook 继续处理游戏重新计算的锁定状态。原生放置模块保持原版本；本次物理表现仍需手动重启验证。
+
+## v1.0.2 更新
+
+卡片发现改用 UE4SS 对象创建通知；稳定实验不再每两秒扫描全局对象。新增卡片、换图或缓存对象失效时刷新，卡片复用与原有视觉提示继续保留。通知不可用时自动恢复两秒发现。原生放置模块与 v1.0 一致；新版物理表现需手动重启确认。
+
+## v1.0.1 更新
+
+稳定场景管理器复用发现缓存，换图或对象失效时刷新。空卡片查询最多每两秒重查，未变化的空列表只提交一次。卡片发现和复用仍保留两秒刷新；原生放置模块与 v1.0 一致。性能改善需手动重启游戏确认。
 
 ## 卸载
 

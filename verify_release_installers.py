@@ -30,7 +30,8 @@ def main():
     build.mkdir(parents=True)
     package = build / 'package'
     package.mkdir()
-    with zipfile.ZipFile(ROOT / 'dist/FDExperimentAnywhere-Playtest-v1.0-with-UE4SS.zip') as archive:
+    version=json.loads((ROOT / 'package-manifest.json').read_text(encoding='utf-8'))['version']
+    with zipfile.ZipFile(ROOT / 'dist' / f'FDExperimentAnywhere-Playtest-v{version}-with-UE4SS.zip') as archive:
         assert len(archive.namelist()) == 18
         for name in archive.namelist():
             target = package / name

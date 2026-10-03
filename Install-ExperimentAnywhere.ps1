@@ -26,7 +26,7 @@ if ([IO.Path]::GetDirectoryName($target) -ne $mods -or !(Test-Path -LiteralPath 
     throw 'Select the supported Playtest installation with compatible UE4SS already installed.'
 }
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'package-manifest.json') -Raw | ConvertFrom-Json
-if ($manifest.mod_name -ne $modName -or $manifest.version -ne '1.0' -or
+if ($manifest.mod_name -ne $modName -or $manifest.version -ne '1.0.4' -or
     $manifest.exe_sha256 -ne '290760a7b8c57d4a841fb3484f3159aec8f3164cb9a797e185c60f851b51f57d' -or
     $manifest.pak02_sha256 -ne '1bd834d1bd5992e8c65436b21687527a53c3ad2e58aa7651e877a876738978ea' -or
     $manifest.ue4ss_sha256 -ne 'fe439e413adeb048b38243a0e3ea878459b7f879237e20b56845ea121f5316e5') {
