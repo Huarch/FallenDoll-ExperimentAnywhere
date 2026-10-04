@@ -41,11 +41,11 @@ void U::UObject::ProcessEvent(U::UFunction* fn,void* params){
     else if(f==slots[SetVisibility]){++fixture_visibility_writes;widgets[actor].visibility=b[0];}
 }
 int main(){
-    std::array<std::array<unsigned char,4096>,32> objects{};
-    std::array<unsigned char,32*24> items{};
+    std::array<std::array<unsigned char,4096>,36> objects{};
+    std::array<unsigned char,36*24> items{};
     std::array<unsigned char,32> table{};uintptr_t chunk=reinterpret_cast<uintptr_t>(items.data()),chunks=reinterpret_cast<uintptr_t>(&chunk);
-    put(table.data(),0,&chunks,8);int32_t count=32;put(table.data(),20,&count,4);fixture_table=reinterpret_cast<uintptr_t>(table.data());
-    for(int32_t i=0;i<32;i++){auto p=reinterpret_cast<uintptr_t>(objects[i].data());put(objects[i].data(),12,&i,4);put(items.data(),i*24+8,&p,8);int32_t serial=100+i;put(items.data(),i*24+16,&serial,4);}
+    put(table.data(),0,&chunks,8);int32_t count=36;put(table.data(),20,&count,4);fixture_table=reinterpret_cast<uintptr_t>(table.data());
+    for(int32_t i=0;i<count;i++){auto p=reinterpret_cast<uintptr_t>(objects[i].data());put(objects[i].data(),12,&i,4);put(items.data(),i*24+8,&p,8);int32_t serial=100+i;put(items.data(),i*24+16,&serial,4);}
     for(unsigned i=0;i<Count;i++)slots[i]=reinterpret_cast<uintptr_t>(objects[i].data());
     std::array<unsigned char,128> field{};uintptr_t field_ptr=reinterpret_cast<uintptr_t>(field.data());
     put(reinterpret_cast<unsigned char*>(slots[GetPawnLocation]),0x50,&field_ptr,8);
@@ -118,6 +118,51 @@ int main(){
     check(ready&&std::string(error)=="ready"&&H::registrations==2&&selection_target==0&&fixture_mh_calls==2);
     bind_fixture(empty);check(!ready&&H::registrations==2);
     bind_fixture(original);check(ready&&H::registrations==2);
+    // VR's inherited manager/group must bind and accept both hand-confirm
+    // paths. Unrelated classes must still fail closed, with no new callbacks.
+    auto vr_manager_class=reinterpret_cast<uintptr_t>(objects[32].data());
+    auto vr_group_class=reinterpret_cast<uintptr_t>(objects[33].data());
+    auto unrelated_class=reinterpret_cast<uintptr_t>(objects[34].data());
+    auto vr_card_class=reinterpret_cast<uintptr_t>(objects[35].data());
+    put(objects[32].data(),0x40,&slots[ManagerClass],8);
+    put(objects[33].data(),0x40,&slots[GroupClass],8);
+    put(objects[35].data(),0x40,&slots[PoseClass],8);
+    put(reinterpret_cast<unsigned char*>(manager),16,&vr_manager_class,8);
+    put(reinterpret_cast<unsigned char*>(group),16,&vr_group_class,8);
+    bind_fixture(original);check(ready&&H::registrations==2&&preview(manager)==group);
+    const Vec vr_root{900,-250,80},vr_member1{910,-260,85},vr_member2{920,-270,90};
+    positions[group]=vr_root;positions[member1]=vr_member1;positions[member2]=vr_member2;
+    auto vr_traces=traces;auto vr_moves=move_count;
+    auto vr_positions_unchanged=[&]{
+        return std::memcmp(&positions[group],&vr_root,sizeof(Vec))==0 &&
+            std::memcmp(&positions[member1],&vr_member1,sizeof(Vec))==0 &&
+            std::memcmp(&positions[member2],&vr_member2,sizeof(Vec))==0;
+    };
+    move_free(manager,true);
+    check(vr_positions_unchanged()&&traces==vr_traces&&move_count==vr_moves);
+    for(auto trigger:{VRLeft,VRRight}){
+        *color=1;pre(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[trigger]),nullptr);
+        check(*color==0&&frames.size()==1);
+        check(vr_positions_unchanged()&&traces==vr_traces&&move_count==vr_moves);
+        post(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[trigger]),nullptr);
+        check(*color==1&&frames.empty());
+    }
+    post(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[Tick]),nullptr);
+    check(vr_positions_unchanged()&&traces==vr_traces&&move_count==vr_moves);
+    // A derived manager or group individually must not invoke the Desktop fallback.
+    put(reinterpret_cast<unsigned char*>(manager),16,&slots[ManagerClass],8);
+    move_free(manager,true);check(vr_positions_unchanged()&&traces==vr_traces);
+    put(reinterpret_cast<unsigned char*>(manager),16,&vr_manager_class,8);
+    put(reinterpret_cast<unsigned char*>(group),16,&slots[GroupClass],8);
+    move_free(manager,true);check(vr_positions_unchanged()&&traces==vr_traces);
+    put(reinterpret_cast<unsigned char*>(group),16,&vr_group_class,8);
+    put(reinterpret_cast<unsigned char*>(group),16,&unrelated_class,8);check(preview(manager)==0);
+    put(reinterpret_cast<unsigned char*>(group),16,&vr_group_class,8);
+    put(reinterpret_cast<unsigned char*>(manager),16,&unrelated_class,8);
+    bind_fixture(original);check(!ready&&std::string(error)=="idle"&&H::registrations==2);
+    put(reinterpret_cast<unsigned char*>(manager),16,&slots[ManagerClass],8);
+    put(reinterpret_cast<unsigned char*>(group),16,&slots[GroupClass],8);
+    bind_fixture(original);check(ready&&preview(manager)==group);
     original_set_lock=&fake_set_lock; // Test optional fast-path semantics independently of failed installation.
     auto card=reinterpret_cast<uintptr_t>(objects[25].data());put(reinterpret_cast<unsigned char*>(card),16,&slots[PoseClass],8);
     auto lock_image=reinterpret_cast<uintptr_t>(objects[26].data()),mask_image=reinterpret_cast<uintptr_t>(objects[27].data()),lock_group=reinterpret_cast<uintptr_t>(objects[28].data());
@@ -145,6 +190,17 @@ int main(){
     selection_fixture();
     check(load<unsigned char>(card+0x4f0)==0);
     check(selection_cards.size()==1);
+    put(reinterpret_cast<unsigned char*>(manager),16,&vr_manager_class,8);
+    put(reinterpret_cast<unsigned char*>(group),16,&vr_group_class,8);
+    put(reinterpret_cast<unsigned char*>(card),16,&vr_card_class,8);
+    bind_fixture(original);fake_set_lock(reinterpret_cast<void*>(card),false,false);selection_fixture();
+    check(ready&&load<unsigned char>(card+0x4f0)==0&&selection_cards.size()==1);
+    fake_set_lock(reinterpret_cast<void*>(card),true,false);selection_fixture();
+    check(load<unsigned char>(card+0x4f0)==1&&load<unsigned char>(card+0x4f2)==1);
+    put(reinterpret_cast<unsigned char*>(manager),16,&slots[ManagerClass],8);
+    put(reinterpret_cast<unsigned char*>(group),16,&slots[GroupClass],8);
+    put(reinterpret_cast<unsigned char*>(card),16,&slots[PoseClass],8);
+    bind_fixture(original);check(ready);
     fake_set_lock(reinterpret_cast<void*>(card),false,false);
     pre(info,reinterpret_cast<U::UObject*>(card),reinterpret_cast<U::UFunction*>(slots[Tick]),nullptr);
     check(load<unsigned char>(card+0x4f0)==0&&load<unsigned char>(card+0x600)==1);

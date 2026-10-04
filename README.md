@@ -1,4 +1,4 @@
-# Fallen Doll Experiment Anywhere · v1.0.4
+# Fallen Doll Experiment Anywhere · v1.0.6
 
 Playtest 独立 Mod，安装后默认开启，无快捷键。
 
@@ -10,7 +10,7 @@ Playtest 独立 Mod，安装后默认开启，无快捷键。
 
 ## 安装
 
-解压提供的完整包 `FDExperimentAnywhere-Playtest-v1.0.4-with-UE4SS.zip`，执行：
+解压提供的完整包 `FDExperimentAnywhere-Playtest-v1.0.6-with-UE4SS.zip`，执行：
 
 ```powershell
 .\Install-UE4SS.ps1
@@ -19,7 +19,15 @@ Playtest 独立 Mod，安装后默认开启，无快捷键。
 
 已有兼容 UE4SS 可下载仅 Mod 包并执行第二步。自定义游戏目录时，两条命令均添加 `-GameRoot '游戏根目录'`。安装程序保留已有 UE4SS 设置和其他 Mod；需要更新运行库时先手动关闭游戏，安装后手动启动。
 
-只更新 Mod 时可使用 `-StageForNextLaunch`，下次手动重启生效。
+只更新 Lua 时可使用 `-StageForNextLaunch`，下次手动重启生效。v1.0.6 更新了原生模块，安装前需手动关闭游戏。
+
+## v1.0.6 更新
+
+修复 VR 预览正确、确认部署后发生偏移的问题：VR 保留游戏根据手柄选定位置更新的预览角色坐标，停止执行桌面模式的固定距离定位。保留场景提示和场景限制解除，不增加扫描或周期位置写入。用户已确认本次 VR 部署偏移修复有效。
+
+## v1.0.5 更新
+
+修复 VR 预览管理器和预览组使用派生类型时无法绑定的问题，使场景限制处理能够进入 VR 流程。保留原有卡片缓存和每轮最多四张卡片的检查上限，不增加周期扫描。后续 v1.0.6 的 VR 测试已确认可选择、部署受场景限制的实验。
 
 ## v1.0.4 更新
 
@@ -43,6 +51,6 @@ Playtest 独立 Mod，安装后默认开启，无快捷键。
 
 ## 支持范围
 
-仅支持经过校验的 Playtest 主程序、脚本包和 UE4SS，版本不符时停止启用。已通过用户桌面实测；VR 和全部姿势未逐项验证。不生成缺失的固定设施，相关姿势可能悬空或穿模。不适用于 Demo 或 Legacy。
+仅支持经过校验的 Playtest 主程序、脚本包和 UE4SS，版本不符时停止启用。桌面功能以及本次 VR 卡片选择、部署和落点修复已通过用户实测；全部姿势未逐项验证。不生成缺失的固定设施，相关姿势可能悬空或穿模。不适用于 Demo 或 Legacy。
 
 开发构建见 [BUILDING.md](BUILDING.md)，第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

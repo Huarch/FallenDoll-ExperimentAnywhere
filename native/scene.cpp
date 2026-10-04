@@ -69,7 +69,6 @@ static std::array<Identity,3> actors{};
 struct SelectionCard {Identity card,lock,mask;};
 static std::vector<SelectionCard> selection_cards;
 static DWORD binding_thread;
-static bool class_is(uintptr_t p,uintptr_t cls) {return object(p) && load<uintptr_t>(p+16)==cls;}
 static bool derives(uintptr_t p,uintptr_t cls) {
     if(!object(p) || !cls)return false;
     uintptr_t type=load<uintptr_t>(p+16);
@@ -227,9 +226,11 @@ static void status() {
     std::fprintf(f,"FD_SCENE_1 %lu %llx %u %llu %llu %s\n",GetCurrentProcessId(),creation,ready?1u:0u,scoped_count,move_count,error);std::fclose(f);
 }
 static uintptr_t preview(uintptr_t manager) {
-    if(!live(actors[0]) || !class_is(manager,slots[ManagerClass]))return 0;
+    // Playtest VR derives A_VR_HPreviewManager and A_VR_PreviewGroup from
+    // these exact base classes; their inherited fields retain the same layout.
+    if(!live(actors[0]) || !derives(manager,slots[ManagerClass]))return 0;
     uintptr_t p=load<uintptr_t>(manager+0x2f0);
-    return class_is(p,slots[GroupClass]) && readable(p+0x311,2)?p:0;
+    return derives(p,slots[GroupClass]) && readable(p+0x311,2)?p:0;
 }
 struct Frame {uintptr_t context,function;Identity preview;unsigned char color;};
 static thread_local std::vector<Frame> frames;
@@ -260,6 +261,11 @@ static void put(unsigned char* buf,size_t at,const void* p,size_t n){std::memcpy
 static void move_free(uintptr_t manager,bool force) {
     if(moving)return;
     uintptr_t p=preview(manager);if(!p)return;
+    // The 3 m camera-facing fallback is for the exact Desktop pair only.
+    // VR subclasses already move CharacterList to VRPosition (or Target when
+    // snapped); GetPosition submits that visible character transform. Preserve
+    // those coordinates on Tick and confirmation rather than re-anchoring them.
+    if(load<uintptr_t>(manager+16)!=slots[ManagerClass] || load<uintptr_t>(p+16)!=slots[GroupClass])return;
     unsigned char location=load<unsigned char>(manager+0x820),locked=load<unsigned char>(manager+0x854);
     if(location>2 || locked>1 || (location==0 && !locked))return;
     if(!locked && (load<unsigned char>(manager+0x9fa)||load<unsigned char>(manager+0x9fb)))return;
@@ -349,7 +355,7 @@ extern "C" __declspec(dllexport) int scene_bind(void*) {
     slots=next;
     actors={identity(slots[Manager]),identity(slots[Camera]),identity(slots[Pawn])};
     // Login/loading worlds must never enable a global hook without a local scene.
-    if(!live(actors[0]) || !live(actors[1]) || !live(actors[2]) || !class_is(slots[Manager],slots[ManagerClass])){
+    if(!live(actors[0]) || !live(actors[1]) || !live(actors[2]) || !derives(slots[Manager],slots[ManagerClass])){
         restore_all_visuals();ready=false;selection_cards.clear();error="idle";status();return 0;
     }
     binding_thread=GetCurrentThreadId();

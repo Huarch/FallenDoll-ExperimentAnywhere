@@ -462,4 +462,4 @@ LoopAsync(1000,function()
     end)
     return false
 end)
-log('v1.0.4 startup observer armed; card discovery='..(card_signals and 'construction signals' or 'two-second fallback')..'; steady child-check budget=4; changed-bindings-only refresh; default enabled; no shortcuts')
+log('v1.0.6 startup observer armed; VR inherited preview types supported; native VR placement preserved; card discovery='..(card_signals and 'construction signals' or 'two-second fallback')..'; steady child-check budget=4; changed-bindings-only refresh; default enabled; no shortcuts')

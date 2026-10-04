@@ -64,5 +64,5 @@ if r.returncode:
 verification=json.loads(r.stdout)
 (ROOT/'native-verification.json').write_text(json.dumps(verification,indent=2)+'\n',encoding='utf-8')
 print(verification)
-report={'candidate':'1.0','dll_sha256':hashlib.sha256(dll.read_bytes()).hexdigest(),'runtime_verified':False,'sdk_commit':subprocess.check_output(['git','-C',str(SDK),'rev-parse','HEAD'],text=True).strip(),'runtime_required_sha256':'fe439e413adeb048b38243a0e3ea878459b7f879237e20b56845ea121f5316e5','shared_vendor_unchanged':True}
+report={'candidate':'1.0.6','dll_sha256':hashlib.sha256(dll.read_bytes()).hexdigest(),'runtime_verified':False,'sdk_commit':subprocess.check_output(['git','-C',str(SDK),'rev-parse','HEAD'],text=True).strip(),'runtime_required_sha256':'fe439e413adeb048b38243a0e3ea878459b7f879237e20b56845ea121f5316e5','shared_vendor_unchanged':True}
 (ROOT/'native-build.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')

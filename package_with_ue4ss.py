@@ -23,7 +23,7 @@ def main():
     base = DIST / ('FDExperimentAnywhere-Playtest-v' + manifest['version'] + '.zip')
     output = DIST / ('FDExperimentAnywhere-Playtest-v' + manifest['version'] + '-with-UE4SS.zip')
     runtime = json.loads((ROOT / 'ue4ss-runtime-manifest.json').read_text(encoding='utf-8'))
-    assert manifest['mod_name'] == MOD and manifest['version'] == '1.0.4'
+    assert manifest['mod_name'] == MOD and manifest['version'] == '1.0.6'
     assert manifest['ue4ss_sha256'] == runtime['patched_dll_sha256'] == UE4SS_HASH
     assert set(key.replace('\\', '/') for key in manifest['payload']) == set(MOD_FILES)
     assert set(key.replace('\\', '/') for key in runtime['payload']) == set(RUNTIME_FILES)
