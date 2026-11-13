@@ -1,0 +1,23 @@
+{
+  "version": "1.0.7",
+  "game_version": "0.9.1",
+  "filename": "FDExperimentAnywhere-Playtest-v1.0.7-with-UE4SS-drop-in.zip",
+  "bytes": 8642180,
+  "ue4ss_included": true,
+  "payload": {
+    "Paralogue/Binaries/Win64/dwmapi.dll": 279552,
+    "Paralogue/Binaries/Win64/ue4ss/LICENSE": 1085,
+    "Paralogue/Binaries/Win64/ue4ss/UE4SS.dll": 20076544,
+    "Paralogue/Binaries/Win64/ue4ss/UE4SS-settings.ini": 8454,
+    "Paralogue/Binaries/Win64/ue4ss/UE4SS_Signatures/FName_Constructor.lua": 316,
+    "Paralogue/Binaries/Win64/ue4ss/Mods/shared/Types.lua": 57252,
+    "Paralogue/Binaries/Win64/ue4ss/Mods/shared/UEHelpers/UEHelpers.lua": 10237,
+    "Paralogue/Binaries/Win64/ue4ss/Mods/fd_experiment_anywhere/Scripts/main.lua": 24654,
+    "Paralogue/Binaries/Win64/ue4ss/Mods/fd_experiment_anywhere/Scripts/fd_experiment_anywhere_v04.dll": 168448,
+    "Paralogue/Binaries/Win64/ue4ss/Mods/fd_experiment_anywhere/LICENSE-UE4SS.txt": 1085,
+    "Paralogue/Binaries/Win64/ue4ss/Mods/fd_experiment_anywhere/LICENSE-MINHOOK.txt": 4365,
+    "Paralogue/Binaries/Win64/ue4ss/Mods/fd_experiment_anywhere/enabled.txt": 0,
+    "README.md": 3135,
+    "Paralogue/Binaries/Win64/ue4ss/ExperimentAnywhere-THIRD-PARTY-NOTICES.txt": 866
+  }
+}

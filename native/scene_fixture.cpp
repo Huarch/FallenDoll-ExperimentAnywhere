@@ -41,6 +41,7 @@ void U::UObject::ProcessEvent(U::UFunction* fn,void* params){
     else if(f==slots[SetVisibility]){++fixture_visibility_writes;widgets[actor].visibility=b[0];}
 }
 int main(){
+    check(resolve_layout());
     std::array<std::array<unsigned char,4096>,36> objects{};
     std::array<unsigned char,36*24> items{};
     std::array<unsigned char,32> table{};uintptr_t chunk=reinterpret_cast<uintptr_t>(items.data()),chunks=reinterpret_cast<uintptr_t>(&chunk);

@@ -1,6 +1,6 @@
 """Inspect PE imports/exports without loading either DLL or calling game code."""
 from pathlib import Path
-import struct, json, hashlib
+import struct, json, sys
 ROOT=Path(__file__).resolve().parent
 class PE:
     def __init__(self,path):
@@ -31,11 +31,11 @@ class PE:
             out[name]=entries;p+=20
         return out
 helper=ROOT/'fd_experiment_anywhere/Scripts/fd_experiment_anywhere_v04.dll'
-runtime=ROOT/'ue4ss-runtime/ue4ss/UE4SS.dll'
+runtime=Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/'ue4ss-runtime/ue4ss/UE4SS.dll'
 imports=PE(helper).imports();exports=PE(runtime).exports()
 required=next(v for k,v in imports.items() if k.lower()=='ue4ss.dll')
 missing=sorted(set(required)-exports)
-report={'passed':not missing,'process_calls':False,'dll_loading':False,'ue4ss_import_count':len(required),'missing_exports':missing,'import_libraries':list(imports),'runtime_sha256':hashlib.sha256(runtime.read_bytes()).hexdigest()}
+report={'passed':not missing,'process_calls':False,'dll_loading':False,'ue4ss_import_count':len(required),'missing_exports':missing,'import_libraries':list(imports),'runtime_size':runtime.stat().st_size}
 (ROOT/'native-import-verification.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
 print(json.dumps(report,indent=2))
 if missing:raise SystemExit(1)

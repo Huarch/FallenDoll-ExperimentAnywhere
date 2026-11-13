@@ -3,12 +3,15 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#include <bcrypt.h>
 #ifdef FD_SCENE_TEST
 #include "fixture_sdk.h"
 #else
 #include <Unreal/Hooks/Hooks.hpp>
 #include <Unreal/UObject.hpp>
+#include <Unreal/UObjectArray.hpp>
+#include <Unreal/CoreUObject/UObject/Class.hpp>
+#include <Unreal/CoreUObject/UObject/UnrealType.hpp>
+#include <Unreal/Property/FEnumProperty.hpp>
 #include <MinHook.h>
 #endif
 #include <array>
@@ -20,10 +23,10 @@
 #include <initializer_list>
 #include <algorithm>
 #include <vector>
+#include <cwchar>
 
 namespace U=RC::Unreal;
 namespace H=RC::Unreal::Hook;
-static constexpr const char* EXE_HASH="290760a7b8c57d4a841fb3484f3159aec8f3164cb9a797e185c60f851b51f57d";
 static HMODULE module;
 static std::wstring folder;
 static uintptr_t image;
@@ -34,14 +37,12 @@ static unsigned long long selection_count{};
 static unsigned long long visual_count{};
 static const char* error="not_initialized";
 static uint64_t creation;
-enum Slot { ManagerClass,GroupClass,Manager,Camera,Pawn,Kismet,Tick,Click,VRLeft,VRRight,GetPawnLocation,GetCameraRotation,SetLocation,Trace,TargetLocation,PoseClass,ImageClass,GetWidgetParent,GetVisibility,SetVisibility,Count };
+enum Slot { ManagerClass,GroupClass,Manager,Camera,Pawn,Kismet,Tick,Click,VRLeft,VRRight,GetPawnLocation,GetCameraRotation,SetLocation,Trace,TargetLocation,PoseClass,ImageClass,GetWidgetParent,GetVisibility,SetVisibility,PoseWidgetClass,HitResultClass,EnableSelectFunction,Count };
 static std::array<uintptr_t,Count> slots{};
 #ifdef FD_SCENE_TEST
 static uintptr_t fixture_table;
 static uintptr_t fixture_selection_code;
 static uintptr_t object_table() {return fixture_table;}
-#else
-static uintptr_t object_table() { return image+0xb46f240; }
 #endif
 
 static bool readable(uintptr_t p,size_t size) {
@@ -56,15 +57,34 @@ struct Identity { uintptr_t pointer{}; int32_t index{},serial{}; };
 static Identity identity(uintptr_t p) {
     if(!readable(p,40))return {};
     if(load<uint32_t>(p+8)&0x18000u)return {}; // RF_BeginDestroyed | RF_FinishDestroyed
+#ifdef FD_SCENE_TEST
     int32_t index=load<int32_t>(p+12),count=load<int32_t>(object_table()+20);
     if(index<0 || index>=count || count>2000000)return {};
     uintptr_t chunks=load<uintptr_t>(object_table()),chunk=load<uintptr_t>(chunks+(index/65536)*8);
     uintptr_t item=chunk+(index%65536)*24;
     if(load<uintptr_t>(item+8)!=p)return {};
     return {p,index,load<int32_t>(item+16)};
+#else
+    auto* candidate=reinterpret_cast<U::UObject*>(p);
+    int32_t index=candidate->GetInternalIndex(),count=U::FUObjectArray::GetNumElements();
+    if(index<0 || index>=count || count>2000000)return {};
+    auto* item=U::FUObjectArray::IndexToObject(index);
+    if(!item || reinterpret_cast<uintptr_t>(item->GetUObject())!=p)return {};
+    return {p,index,item->GetSerialNumber()};
+#endif
 }
 static bool live(Identity id) {auto now=identity(id.pointer);return now.pointer && now.index==id.index && now.serial==id.serial;}
 static bool object(uintptr_t p) {return identity(p).pointer!=0;}
+struct Layout {
+    uint32_t preview{},card_data{},location{},lock_position{},snapping_item{},snapping_wall{};
+    uint32_t target{},characters{},card_id{},rooms{},is_lock{},is_experience{},is_no_own{},lock_group{},img_lock{};
+    // These two AngelScript-private fields require separate script-layout
+    // evidence; absent evidence disables deployment mutation, not card display.
+    uint32_t can_select{},current_color{};
+};
+static Layout layout;
+static bool placement_ready;
+#include "scene_layout.h"
 static std::array<Identity,3> actors{};
 struct SelectionCard {Identity card,lock,mask;};
 static std::vector<SelectionCard> selection_cards;
@@ -76,17 +96,17 @@ static bool derives(uintptr_t p,uintptr_t cls) {
     return false;
 }
 static bool scene_owned_card(uintptr_t p) {
-    if(!ready || !derives(p,slots[PoseClass]) || !readable(p,0x4f3) || (load<uint32_t>(p+8)&0x10u))return false;
-    auto id=load<int32_t>(p+0x368);
-    if(id<0 || id>1000000 || load<unsigned char>(p+0x4f2)!=0 || load<unsigned char>(p+0x4f1)!=0 || load<unsigned char>(p+0x4f0)>1)return false;
-    struct RoomArray{uintptr_t data;int32_t num,max;};auto rooms=load<RoomArray>(p+0x4e0);
+    if(!ready || !derives(p,slots[PoseClass]) || !readable(p,layout.is_no_own+1) || (load<uint32_t>(p+8)&0x10u))return false;
+    auto id=load<int32_t>(p+layout.card_id);
+    if(id<0 || id>1000000 || load<unsigned char>(p+layout.is_no_own)!=0 || load<unsigned char>(p+layout.is_experience)!=0 || load<unsigned char>(p+layout.is_lock)>1)return false;
+    struct RoomArray{uintptr_t data;int32_t num,max;};auto rooms=load<RoomArray>(p+layout.rooms);
     if(rooms.num<=0 || rooms.num>128 || rooms.max<rooms.num || !readable(rooms.data,rooms.num))return false;
     for(int i=0;i<rooms.num;i++)if(load<unsigned char>(rooms.data+i)==1)return false; // All-scenes cards have no scene lock.
     return true;
 }
 static bool unlock_scene_card(uintptr_t p,int32_t original_result) {
-    if(!scene_owned_card(p) || original_result!=load<int32_t>(p+0x368) || load<unsigned char>(p+0x4f0)!=1)return false;
-    *reinterpret_cast<unsigned char*>(p+0x4f0)=0;
+    if(!scene_owned_card(p) || original_result!=load<int32_t>(p+layout.card_id) || load<unsigned char>(p+layout.is_lock)!=1)return false;
+    *reinterpret_cast<unsigned char*>(p+layout.is_lock)=0;
     ++selection_count;return true;
 }
 static void invoke(uintptr_t object,uintptr_t function,void* params);
@@ -123,15 +143,15 @@ static void maintain_card_visual(const SelectionCard& entry) {
     uintptr_t p=entry.card.pointer,group{};
     bool eligible=visual_functions()&&live(entry.card)&&scene_owned_card(p);
     if(eligible) {
-        group=load<uintptr_t>(p+0x338);
+        group=load<uintptr_t>(p+layout.lock_group);
         eligible=object(group)&&live(entry.lock)&&live(entry.mask)&&entry.lock.pointer!=entry.mask.pointer
-            &&load<uintptr_t>(p+0x630)==entry.lock.pointer
+            &&load<uintptr_t>(p+layout.img_lock)==entry.lock.pointer
             &&derives(entry.lock.pointer,slots[ImageClass])&&derives(entry.mask.pointer,slots[ImageClass])
             &&parent_of(entry.lock.pointer)==group&&parent_of(entry.mask.pointer)==group&&visibility_of(group)==0;
     }
     auto found=std::find_if(appearances.begin(),appearances.end(),[p](const Appearance& a){return a.card.pointer==p;});
     if(found!=appearances.end() && (!eligible || !live(found->card) || !live(found->group) || !live(found->lock) || !live(found->mask) || found->card.serial!=entry.card.serial
-        || found->card_id!=load<int32_t>(p+0x368) || found->group.pointer!=group
+        || found->card_id!=load<int32_t>(p+layout.card_id) || found->group.pointer!=group
         || found->lock.pointer!=entry.lock.pointer || found->lock.serial!=entry.lock.serial
         || found->mask.pointer!=entry.mask.pointer || found->mask.serial!=entry.mask.serial)) {
         restore_appearance(*found);appearances.erase(found);found=appearances.end();
@@ -141,7 +161,7 @@ static void maintain_card_visual(const SelectionCard& entry) {
     if(lock>4 || mask>4)return;
     if(found==appearances.end()) {
         if(lock==2&&mask==2)return;
-        appearances.push_back({entry.card,identity(group),entry.lock,entry.mask,load<int32_t>(p+0x368),lock,mask});
+        appearances.push_back({entry.card,identity(group),entry.lock,entry.mask,load<int32_t>(p+layout.card_id),lock,mask});
         ++visual_count;
     }
     // Keep the group, scene text, and original scene icons visible.
@@ -171,11 +191,47 @@ static bool install_selection() {
 #ifdef FD_SCENE_TEST
     uintptr_t target=fixture_selection_code;
 #else
-    uintptr_t target=image+0x632f5a0;
+    // Match the audited SetLock implementation using reflected flag offsets.
+    // A moved game function is accepted; an ambiguous or changed body is not.
+    uintptr_t target{};
+    auto* dos=reinterpret_cast<IMAGE_DOS_HEADER*>(image);
+    if(!readable(image,sizeof(*dos)) || dos->e_magic!=IMAGE_DOS_SIGNATURE)return selection_failure("pe",0);
+    auto* nt=reinterpret_cast<IMAGE_NT_HEADERS64*>(image+dos->e_lfanew);
+    if(!readable(reinterpret_cast<uintptr_t>(nt),sizeof(*nt)) || nt->Signature!=IMAGE_NT_SIGNATURE || nt->FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64)return selection_failure("pe",0);
+    std::array<unsigned char,32> pattern={0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x57,0x48,0x83,0xec,0x70,0x88,0x91,0,0,0,0,0x48,0x8b,0xf1,0x44,0x88,0x81,0,0,0,0,0x84};
+    std::memcpy(pattern.data()+17,&layout.is_no_own,4);std::memcpy(pattern.data()+27,&layout.is_experience,4);
+    auto* sections=IMAGE_FIRST_SECTION(nt);unsigned matches{};
+    for(unsigned i=0;i<nt->FileHeader.NumberOfSections;i++) {
+        const auto& section=sections[i];
+        if(!(section.Characteristics&IMAGE_SCN_MEM_EXECUTE) || section.Misc.VirtualSize<pattern.size())continue;
+        uintptr_t first=image+section.VirtualAddress;size_t size=section.Misc.VirtualSize;
+        if(section.VirtualAddress>nt->OptionalHeader.SizeOfImage || size>nt->OptionalHeader.SizeOfImage-section.VirtualAddress)continue;
+        for(uintptr_t cursor=first;cursor<first+size;) {
+            MEMORY_BASIC_INFORMATION region{};
+            if(!VirtualQuery(reinterpret_cast<void*>(cursor),&region,sizeof(region)))break;
+            uintptr_t end=std::min(first+size,reinterpret_cast<uintptr_t>(region.BaseAddress)+region.RegionSize);
+            if(end<=cursor)break;
+            if(region.State==MEM_COMMIT && !(region.Protect&(PAGE_GUARD|PAGE_NOACCESS)))
+                for(uintptr_t at=cursor;at+pattern.size()<=end;at++)if(!std::memcmp(reinterpret_cast<void*>(at),pattern.data(),pattern.size())){target=at;++matches;}
+            cursor=end;
+        }
+    }
+    if(matches!=1)return selection_failure("candidate_count",static_cast<int>(matches));
 #endif
+#ifdef FD_SCENE_TEST
     static constexpr unsigned char fingerprint[]={0x48,0x89,0x5c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x57,0x48,0x83,0xec,0x70,0x88,0x91,0xf2,0x04,0x00,0x00,0x48,0x8b,0xf1,0x44,0x88,0x81,0xf1,0x04,0x00,0x00,0x84};
-    if(!readable(target,sizeof(fingerprint)))return selection_failure("unreadable",0);
-    if(std::memcmp(reinterpret_cast<void*>(target),fingerprint,sizeof(fingerprint)))return selection_failure("fingerprint",0);
+    if(!readable(target,sizeof(fingerprint)) || std::memcmp(reinterpret_cast<void*>(target),fingerprint,sizeof(fingerprint)))return selection_failure("fingerprint",0);
+#else
+    // Confirm the owned/experience/scene branches still address this layout.
+    auto has_reference=[&](std::initializer_list<unsigned char> opcode,uint32_t offset) {
+        std::vector<unsigned char> reference(opcode);const auto* raw=reinterpret_cast<const unsigned char*>(&offset);reference.insert(reference.end(),raw,raw+4);
+        if(!readable(target,0x300))return false;
+        const auto* first=reinterpret_cast<const unsigned char*>(target);
+        return std::search(first,first+0x300,reference.begin(),reference.end())!=first+0x300;
+    };
+    if(!has_reference({0xc6,0x81},layout.is_lock) || !has_reference({0x48,0x8b,0x86},layout.rooms)
+      ||!has_reference({0x8b,0x86},layout.card_id))return selection_failure("field_references",0);
+#endif
     auto init=MH_Initialize();if(init!=MH_OK&&init!=MH_ERROR_ALREADY_INITIALIZED)return selection_failure("initialize",init);
     auto created=MH_CreateHook(reinterpret_cast<void*>(target),reinterpret_cast<void*>(&set_lock),reinterpret_cast<void**>(&original_set_lock));
     if(created!=MH_OK)return selection_failure("create",created);
@@ -188,37 +244,131 @@ static void clear_card_context(uintptr_t context) {
     auto found=std::lower_bound(selection_cards.begin(),selection_cards.end(),context,[](const SelectionCard& entry,uintptr_t p){return entry.card.pointer<p;});
     if(found==selection_cards.end() || found->card.pointer!=context)return;
     if(!live(found->card)){restore_card_visual(context);return;}
-    if(!readable(context+0x4f0,3))return;
-    unsigned char flags[3]{};std::memcpy(flags,reinterpret_cast<void*>(context+0x4f0),3);
-    if(flags[0]==1&&flags[1]==0&&flags[2]==0)unlock_scene_card(context,load<int32_t>(context+0x368));
+    if(!readable(context+layout.is_lock,3))return;
+    unsigned char flags[3]{};std::memcpy(flags,reinterpret_cast<void*>(context+layout.is_lock),3);
+    if(flags[0]==1&&flags[1]==0&&flags[2]==0)unlock_scene_card(context,load<int32_t>(context+layout.card_id));
     maintain_card_visual(*found);
 }
 static bool parameter_layout(uintptr_t fn,std::initializer_list<std::pair<uint32_t,uint32_t>> expected) {
+#ifdef FD_SCENE_TEST
     uintptr_t field=load<uintptr_t>(fn+0x50);
     for(auto [offset,size]:expected){
         if(!readable(field,0x4c) || load<uint32_t>(field+0x30)!=1 || load<uint32_t>(field+0x34)!=size || load<uint32_t>(field+0x48)!=offset)return false;
         field=load<uintptr_t>(field+0x18);
     }
     return field==0;
+#else
+    if(!object(fn))return false;
+    auto remaining=expected.begin();
+    for(auto* field:reinterpret_cast<U::UStruct*>(fn)->ForEachProperty()) {
+        if(remaining==expected.end() || !field || field->GetArrayDim()!=1
+          ||field->GetElementSize()!=static_cast<int32_t>(remaining->second)
+          ||field->GetOffset_Internal()!=static_cast<int32_t>(remaining->first))return false;
+        ++remaining;
+    }
+    return remaining==expected.end();
+#endif
 }
 static void log(const char* text) {
     FILE* f=nullptr;auto path=folder+L"\\scene-native.log";
     if(_wfopen_s(&f,path.c_str(),L"ab")!=0)return;
     std::fprintf(f,"%s\r\n",text);std::fclose(f);
 }
-static bool hash_file(const wchar_t* path,char out[65]) {
-    BCRYPT_ALG_HANDLE alg{};BCRYPT_HASH_HANDLE h{};DWORD size{},got{};std::vector<unsigned char> state;std::array<unsigned char,32> digest{};
-    HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
-    bool ok=false;
-    if(file==INVALID_HANDLE_VALUE)return false;
-    if(BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)goto done;
-    if(BCryptGetProperty(alg,BCRYPT_OBJECT_LENGTH,reinterpret_cast<PUCHAR>(&size),sizeof(size),&got,0)<0)goto done;
-    state.resize(size);
-    if(BCryptCreateHash(alg,&h,state.data(),size,nullptr,0,0)<0)goto done;
-    {std::array<unsigned char,65536> b{};DWORD n{};for(;;){if(!ReadFile(file,b.data(),static_cast<DWORD>(b.size()),&n,nullptr))goto done;if(!n)break;if(BCryptHashData(h,b.data(),n,0)<0)goto done;}}
-    if(BCryptFinishHash(h,digest.data(),32,0)<0)goto done;
-    for(unsigned i=0;i<32;i++)std::sprintf(out+i*2,"%02x",digest[i]);out[64]=0;ok=true;
-done:if(h)BCryptDestroyHash(h);if(alg)BCryptCloseAlgorithmProvider(alg,0);CloseHandle(file);return ok;
+// Bounded deployment diagnostics: observe original RPC parameters only.
+// No timer, object enumeration, request replay, or state changes.
+static Identity diagnostic_net;
+static uintptr_t diagnostic_request{},diagnostic_refusal{};
+static unsigned diagnostic_events;
+struct DeploymentFields {
+    uint32_t card_id{},item_id{},snapped_actor{},target_actor{},root{},relative_location{},attach_parent{};
+    bool valid{};
+};
+static DeploymentFields diagnostic_fields;
+static void prepare_deployment_diagnostics() {
+#ifndef FD_SCENE_TEST
+    diagnostic_net={};diagnostic_request=diagnostic_refusal=0;
+    diagnostic_fields={};
+    uint32_t controller_offset{},net_offset{};
+    if(!scene_offset<U::FObjectProperty>(load<uintptr_t>(slots[Pawn]+16),L"Controller",8,controller_offset))return;
+    uintptr_t controller=load<uintptr_t>(slots[Pawn]+controller_offset);
+    if(!object(controller)||!scene_offset<U::FObjectProperty>(load<uintptr_t>(controller+16),L"HNetCom",8,net_offset))return;
+    uintptr_t net=load<uintptr_t>(controller+net_offset);
+    if(!object(net))return;
+    auto* component=reinterpret_cast<U::UObject*>(net);
+    auto owner_function=reinterpret_cast<uintptr_t>(component->GetFunctionByNameInChain(L"GetOwner"));
+    if(!parameter_layout(owner_function,{{0,8}}))return;
+    uintptr_t owner{};component->ProcessEvent(reinterpret_cast<U::UFunction*>(owner_function),&owner);
+    if(owner!=controller)return;
+    auto request=reinterpret_cast<uintptr_t>(component->GetFunctionByNameInChain(L"Server_PlayHCard"));
+    auto refusal=reinterpret_cast<uintptr_t>(component->GetFunctionByNameInChain(L"Client_RefusePlayHCard"));
+    if(!parameter_layout(request,{{0,4},{16,96},{112,16}})||!parameter_layout(refusal,{{0,4}}))return;
+    auto* position=scene_property(request,L"position");
+    auto* card=scene_property(request,L"CardId");
+    auto* males=scene_property(request,L"Males");
+    if(!card||!card->IsA(U::FIntProperty::StaticClass())||!position||!position->IsA(U::FStructProperty::StaticClass())
+        ||!males||!males->IsA(U::FArrayProperty::StaticClass()))return;
+    auto* transform=static_cast<U::FStructProperty*>(position)->GetStruct().Get();
+    if(!transform||transform->GetName()!=L"Transform"||transform->GetPropertiesSize()!=96)return;
+    diagnostic_net=identity(net);diagnostic_request=request;diagnostic_refusal=refusal;
+    DeploymentFields fields{};uint32_t card_offset{};
+    auto card_type=scene_struct(slots[ManagerClass],L"CardData",card_offset);
+    auto pawn_class=load<uintptr_t>(slots[Pawn]+16);
+    if(card_type&&card_offset==layout.card_data
+        &&scene_offset<U::FIntProperty>(card_type,L"ID",4,fields.card_id)
+        &&scene_offset<U::FIntProperty>(card_type,L"ItemId",4,fields.item_id)
+        &&scene_offset<U::FObjectProperty>(slots[ManagerClass],L"snappingItemOBJ",8,fields.snapped_actor)
+        &&scene_offset<U::FObjectProperty>(slots[ManagerClass],L"targetItem",8,fields.target_actor)
+        &&scene_offset<U::FObjectProperty>(pawn_class,L"RootComponent",8,fields.root)) {
+        auto root=load<uintptr_t>(slots[Pawn]+fields.root);
+        auto cls=object(root)?load<uintptr_t>(root+16):0;
+        fields.valid=cls&&scene_offset<U::FStructProperty>(cls,L"RelativeLocation",24,fields.relative_location)
+            &&scene_offset<U::FObjectProperty>(cls,L"AttachParent",8,fields.attach_parent);
+        if(fields.valid)diagnostic_fields=fields;
+    }
+    log("DEPLOY_DIAGNOSTIC armed-v2; event-only input/movement/request snapshots; 64-event limit; no gameplay changes");
+#endif
+}
+// Read only cached local objects at a deployment event. In particular, do not
+// call game methods, walk the object table, or sample at Tick frequency.
+static void deployment_preview_diagnostic(const char* stage) {
+    if(diagnostic_events>=64||!diagnostic_fields.valid||!live(actors[0])||!placement_ready)return;
+    auto manager=slots[Manager];auto& fields=diagnostic_fields;
+    auto group=load<uintptr_t>(manager+layout.preview);
+    uintptr_t first{},root{},parent{};double x{},y{},z{};int color=-1,select=-1;
+    if(object(group)) {
+        color=load<unsigned char>(group+layout.current_color);select=load<unsigned char>(group+layout.can_select);
+        struct Array{uintptr_t data;int32_t num,max;};auto list=load<Array>(group+layout.characters);
+        if(list.num>=1&&list.num<=32&&list.max>=list.num&&list.max<=10000)first=load<uintptr_t>(list.data);
+    }
+    if(object(first))root=load<uintptr_t>(first+fields.root);
+    if(object(root)) {
+        parent=load<uintptr_t>(root+fields.attach_parent);
+        x=load<double>(root+fields.relative_location);y=load<double>(root+fields.relative_location+8);z=load<double>(root+fields.relative_location+16);
+    }
+    char line[768]{};
+    std::snprintf(line,sizeof(line),"DEPLOY_DIAGNOSTIC state pid=%lu stage=%s card=%d item=%d location=%u locked=%u snap_item=%u snap_wall=%u snapped=%llx target=%llx group=%llx first=%llx first_relative=(%.9g,%.9g,%.9g) attached=%llx color=%d select=%d moves=%llu",
+        GetCurrentProcessId(),stage,load<int32_t>(manager+layout.card_data+fields.card_id),load<int32_t>(manager+layout.card_data+fields.item_id),
+        unsigned(load<unsigned char>(manager+layout.location)),unsigned(load<unsigned char>(manager+layout.lock_position)),
+        unsigned(load<unsigned char>(manager+layout.snapping_item)),unsigned(load<unsigned char>(manager+layout.snapping_wall)),
+        static_cast<unsigned long long>(load<uintptr_t>(manager+fields.snapped_actor)),static_cast<unsigned long long>(load<uintptr_t>(manager+fields.target_actor)),
+        static_cast<unsigned long long>(group),static_cast<unsigned long long>(first),x,y,z,static_cast<unsigned long long>(parent),color,select,move_count);
+    ++diagnostic_events;log(line);
+}
+static void deployment_diagnostic(uintptr_t context,uintptr_t function,void* params) {
+    if(diagnostic_events>=64||context!=diagnostic_net.pointer||!live(diagnostic_net))return;
+    uintptr_t data=reinterpret_cast<uintptr_t>(params);
+    char line[512]{};
+    if(function==diagnostic_request&&readable(data,128)) {
+        auto card=load<int32_t>(data),males=load<int32_t>(data+120);
+        auto x=load<double>(data+48),y=load<double>(data+56),z=load<double>(data+64);
+        auto sx=load<double>(data+80),sy=load<double>(data+88),sz=load<double>(data+96);
+        auto qx=load<double>(data+16),qy=load<double>(data+24),qz=load<double>(data+32),qw=load<double>(data+40);
+        std::snprintf(line,sizeof(line),"DEPLOY_DIAGNOSTIC request pid=%lu card=%d position=(%.9g,%.9g,%.9g) scale=(%.9g,%.9g,%.9g) rotation=(%.9g,%.9g,%.9g,%.9g) males=%d",GetCurrentProcessId(),card,x,y,z,sx,sy,sz,qx,qy,qz,qw,males);
+        deployment_preview_diagnostic("request");
+    } else if(function==diagnostic_refusal&&readable(data,4)) {
+        std::snprintf(line,sizeof(line),"DEPLOY_DIAGNOSTIC refusal pid=%lu card=%d",GetCurrentProcessId(),load<int32_t>(data));
+    }
+    if(line[0]){++diagnostic_events;log(line);}
 }
 static void status() {
     FILE* f=nullptr;auto path=folder+L"\\scene-status.txt";
@@ -229,27 +379,31 @@ static uintptr_t preview(uintptr_t manager) {
     // Playtest VR derives A_VR_HPreviewManager and A_VR_PreviewGroup from
     // these exact base classes; their inherited fields retain the same layout.
     if(!live(actors[0]) || !derives(manager,slots[ManagerClass]))return 0;
-    uintptr_t p=load<uintptr_t>(manager+0x2f0);
-    return derives(p,slots[GroupClass]) && readable(p+0x311,2)?p:0;
+    uintptr_t p=load<uintptr_t>(manager+layout.preview);
+    return derives(p,slots[GroupClass]) && (!placement_ready || (readable(p+layout.can_select,1)&&readable(p+layout.current_color,1)))?p:0;
 }
 struct Frame {uintptr_t context,function;Identity preview;unsigned char color;};
 static thread_local std::vector<Frame> frames;
 static thread_local bool moving;
 static void move_free(uintptr_t manager,bool force=false);
-static void pre(H::TCallbackIterationData<void>&,U::UObject* context,U::UFunction* fn,void*) {
-    if(!ready || GetCurrentThreadId()!=binding_thread)return;
+static void pre(H::TCallbackIterationData<void>&,U::UObject* context,U::UFunction* fn,void* params) {
+    if(GetCurrentThreadId()!=binding_thread)return;
     uintptr_t f=reinterpret_cast<uintptr_t>(fn),c=reinterpret_cast<uintptr_t>(context);
+    deployment_diagnostic(c,f,params);
+    if(!ready)return;
     clear_card_context(c); // Exact cached pose widgets only; retain ownership and visual widgets.
     if(f!=slots[Click] && f!=slots[VRLeft] && f!=slots[VRRight])return;
-    if(c!=slots[Manager])return;
+    if(c!=slots[Manager] || !placement_ready)return;
+    deployment_preview_diagnostic("before_move");
     move_free(c,true); // GetPosition submits CharacterList[0], so synchronize before confirmation.
+    deployment_preview_diagnostic("after_move");
     uintptr_t p=preview(c);
     if(!p)return;
-    auto id=identity(p);auto color=load<unsigned char>(p+0x312);
-    if(color>1 || load<unsigned char>(p+0x311)>1)return;
+    auto id=identity(p);auto color=load<unsigned char>(p+layout.current_color);
+    if(color>1 || load<unsigned char>(p+layout.can_select)>1)return;
     frames.push_back({c,f,id,color});
     // CanSelectPos, VR UI hit checks, original requests and visual materials stay intact.
-    *reinterpret_cast<unsigned char*>(p+0x312)=0;
+    *reinterpret_cast<unsigned char*>(p+layout.current_color)=0;
     ++scoped_count;
 }
 static void invoke(uintptr_t object,uintptr_t function,void* params) {
@@ -259,19 +413,19 @@ struct Vec {double x,y,z;};
 static bool finite(Vec v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z)&&std::abs(v.x)<1e8&&std::abs(v.y)<1e8&&std::abs(v.z)<1e8;}
 static void put(unsigned char* buf,size_t at,const void* p,size_t n){std::memcpy(buf+at,p,n);}
 static void move_free(uintptr_t manager,bool force) {
-    if(moving)return;
+    if(moving || !placement_ready)return;
     uintptr_t p=preview(manager);if(!p)return;
     // The 3 m camera-facing fallback is for the exact Desktop pair only.
     // VR subclasses already move CharacterList to VRPosition (or Target when
     // snapped); GetPosition submits that visible character transform. Preserve
     // those coordinates on Tick and confirmation rather than re-anchoring them.
     if(load<uintptr_t>(manager+16)!=slots[ManagerClass] || load<uintptr_t>(p+16)!=slots[GroupClass])return;
-    unsigned char location=load<unsigned char>(manager+0x820),locked=load<unsigned char>(manager+0x854);
+    unsigned char location=load<unsigned char>(manager+layout.location),locked=load<unsigned char>(manager+layout.lock_position);
     if(location>2 || locked>1 || (location==0 && !locked))return;
-    if(!locked && (load<unsigned char>(manager+0x9fa)||load<unsigned char>(manager+0x9fb)))return;
+    if(!locked && (load<unsigned char>(manager+layout.snapping_item)||load<unsigned char>(manager+layout.snapping_wall)))return;
     if(!live(actors[2]) || !live(actors[1]) || !object(slots[Kismet]))return;
     struct Members {uintptr_t data;int32_t num,max;};
-    Members members=load<Members>(p+0x2c8);
+    Members members=load<Members>(p+layout.characters);
     if(members.num<1 || members.num>32 || members.max<members.num || members.max>10000 || !readable(members.data,members.num*8))return;
     static uint64_t last;static Identity last_preview;static double ground_z;static bool ground;
     auto current=identity(p);
@@ -301,7 +455,7 @@ static void move_free(uintptr_t manager,bool force) {
     if(!finite(point) || preview(manager)!=p)return;
     alignas(16) unsigned char args[304]{};put(args,0,&point,24);args[288]=1;
     invoke(p,slots[SetLocation],args);if(!args[289])return;
-    uintptr_t target=load<uintptr_t>(p+0x2c0);
+    uintptr_t target=load<uintptr_t>(p+layout.target);
     if(!object(target))return;
     Vec target_point{};invoke(target,slots[TargetLocation],&target_point);if(!finite(target_point))return;
     for(int32_t i=0;i<members.num;i++){
@@ -316,7 +470,7 @@ static void post(H::TCallbackIterationData<void>&,U::UObject* context,U::UFuncti
     clear_card_context(c);
     if(!frames.empty() && frames.back().context==c && frames.back().function==f){
         Frame frame=frames.back();frames.pop_back();
-        if(live(frame.preview))*reinterpret_cast<unsigned char*>(frame.preview.pointer+0x312)=frame.color;
+        if(live(frame.preview))*reinterpret_cast<unsigned char*>(frame.preview.pointer+layout.current_color)=frame.color;
     }
     if(f==slots[Tick] && c==slots[Manager])move_free(c);
 }
@@ -326,13 +480,9 @@ extern "C" __declspec(dllexport) int scene_init(void*) {
     wchar_t file[32768]{};GetModuleFileNameW(module,file,32768);folder=file;folder.resize(folder.find_last_of(L'\\'));
     FILETIME a{},b{},d{},e{};GetProcessTimes(GetCurrentProcess(),&a,&b,&d,&e);creation=(uint64_t(a.dwHighDateTime)<<32)|a.dwLowDateTime;
     GetModuleFileNameW(nullptr,file,32768);image=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    std::wstring executable=file;
-    char hash[65]{};
-    if(!hash_file(file,hash)||std::strcmp(hash,EXE_HASH)){error="unsupported_executable";status();return 0;}
-    auto cache=executable.substr(0,executable.find_last_of(L'\\'))+L"\\..\\..\\Content\\Paks\\Pak02.pak";
-    if(!hash_file(cache.c_str(),hash)||std::strcmp(hash,"1bd834d1bd5992e8c65436b21687527a53c3ad2e58aa7651e877a876738978ea")){error="unsupported_cache";status();return 0;}
-    HMODULE runtime=GetModuleHandleW(L"UE4SS.dll");
-    if(!runtime || !GetModuleFileNameW(runtime,file,32768) || !hash_file(file,hash) || std::strcmp(hash,"fe439e413adeb048b38243a0e3ea878459b7f879237e20b56845ea121f5316e5")){error="unsupported_ue4ss";status();return 0;}
+    const wchar_t* name=std::wcsrchr(file,L'\\');
+    if(!name || _wcsicmp(name+1,L"Paralogue-Win64-Shipping.exe")){error="unsupported_executable_name";status();return 0;}
+    if(!GetModuleHandleW(L"UE4SS.dll")){error="unsupported_ue4ss_api";status();return 0;}
     error="waiting_for_bind";status();return 0;
 }
 extern "C" __declspec(dllexport) int scene_bind(void*) {
@@ -343,7 +493,8 @@ extern "C" __declspec(dllexport) int scene_bind(void*) {
     std::array<uintptr_t,Count> next{};bool ok=std::fscanf(file,"%31s %lu %llx %u",magic,&pid,&stamp,&count)==4 && !std::strcmp(magic,"FD_SCENE_2")&&pid==GetCurrentProcessId()&&stamp==creation&&count==Count;
     if(ok)for(auto& p:next){unsigned long long value{};if(std::fscanf(file,"%llx",&value)!=1){ok=false;break;}p=static_cast<uintptr_t>(value);}
     std::fclose(file);
-    if(ok)for(unsigned i=0;i<Count;i++){if(i==Manager||i==Camera||i==Pawn)continue;if(!object(next[i])){ok=false;break;}}
+    if(ok)for(unsigned i=0;i<Count;i++){if(i==Manager||i==Camera||i==Pawn)continue;if((i==Click||i==VRLeft||i==VRRight)&&next[i]==0)continue;if(!object(next[i])){ok=false;break;}}
+    if(ok && !next[Click]&&!next[VRLeft]&&!next[VRRight])ok=false;
     if(!ok){restore_all_visuals();selection_cards.clear();ready=false;error="invalid_bind";status();return 0;}
     if(!parameter_layout(next[GetPawnLocation],{{0,24}}) || !parameter_layout(next[GetCameraRotation],{{0,24}}) || !parameter_layout(next[TargetLocation],{{0,24}})
         || !parameter_layout(next[SetLocation],{{0,24},{24,1},{32,256},{288,1},{289,1}})
@@ -353,12 +504,14 @@ extern "C" __declspec(dllexport) int scene_bind(void*) {
     }
     if(slots!=next){restore_all_visuals();selection_cards.clear();}
     slots=next;
+    if(!resolve_layout()){ready=false;error="unsupported_scene_fields";status();return 0;}
     actors={identity(slots[Manager]),identity(slots[Camera]),identity(slots[Pawn])};
     // Login/loading worlds must never enable a global hook without a local scene.
     if(!live(actors[0]) || !live(actors[1]) || !live(actors[2]) || !derives(slots[Manager],slots[ManagerClass])){
         restore_all_visuals();ready=false;selection_cards.clear();error="idle";status();return 0;
     }
     binding_thread=GetCurrentThreadId();
+    prepare_deployment_diagnostics();
     static bool selection_failed;
     if(!selection_failed && !install_selection()){
         log(error);selection_failed=true;
@@ -372,7 +525,7 @@ extern "C" __declspec(dllexport) int scene_bind(void*) {
         }catch(...){if(pre_id)H::UnregisterCallback(pre_id);if(post_id)H::UnregisterCallback(post_id);pre_id=post_id=0;error="callback_registration_failed";status();return 0;}
         log("shared ProcessEvent callbacks registered; original signed cache and visual path retained");
     }
-    ready=true;error="ready";status();return 0;
+    ready=true;error=placement_ready?"ready":"ready_cards_only";status();return 0;
 }
 extern "C" __declspec(dllexport) int scene_probe(void*) {status();return 0;}
 extern "C" __declspec(dllexport) int scene_refresh(void*) {
@@ -397,7 +550,7 @@ extern "C" __declspec(dllexport) int scene_refresh(void*) {
     selection_cards=std::move(cards);
     std::sort(selection_cards.begin(),selection_cards.end(),[](const SelectionCard& a,const SelectionCard& b){return a.card.pointer<b.card.pointer;});
     selection_cards.erase(std::unique(selection_cards.begin(),selection_cards.end(),[](const SelectionCard& a,const SelectionCard& b){return a.card.pointer==b.card.pointer;}),selection_cards.end());
-    for(const auto& entry:selection_cards){auto p=entry.card.pointer;unlock_scene_card(p,load<int32_t>(p+0x368));maintain_card_visual(entry);}
+    for(const auto& entry:selection_cards){auto p=entry.card.pointer;unlock_scene_card(p,load<int32_t>(p+layout.card_id));maintain_card_visual(entry);}
     // Sparse diagnostic I/O, never per-tick and without account/card identifiers.
     path=folder+L"\\scene-selection-count.txt";
     if(_wfopen_s(&f,path.c_str(),L"wb")==0){std::fprintf(f,"FD_SCENE_1 %lu %llx %llu\n",GetCurrentProcessId(),creation,selection_count);std::fclose(f);}

@@ -1,6 +1,6 @@
 """Build an isolated helper against the locally available matching UE4SS SDK."""
 from pathlib import Path
-import subprocess, xml.etree.ElementTree as ET, os, json, hashlib, shutil
+import subprocess, xml.etree.ElementTree as ET, os, json, shutil
 ROOT=Path(__file__).resolve().parent
 SDK=Path(os.environ.get('UE4SS_SDK_ROOT',str(ROOT.parent.parent/'fallen-doll-playtest/.artifacts/ue4ss-fork-diagnostic')))
 BUILD=ROOT/'_build';BUILD.mkdir(exist_ok=True)
@@ -34,10 +34,11 @@ for line in result.stdout.splitlines():
         k,v=line.split('=',1);env[k]=v
 compiler=next(Path(p)/'cl.exe' for p in env['Path'].split(';') if (Path(p)/'cl.exe').is_file())
 llvm=shutil.which('clang-cl') or shutil.which('clang')
+if not llvm and Path(r'C:\Program Files\LLVM\bin\clang-cl.exe').is_file():llvm=r'C:\Program Files\LLVM\bin\clang-cl.exe'
 compiler=Path(llvm or compiler)
 if llvm and compiler.name.lower()=='clang.exe' and compiler.with_name('clang-22.exe').is_file():compiler=compiler.with_name('clang-22.exe')
 lib=SDK/'b/Game__Shipping__Win64/lib'
-common=['/nologo','/std:c++latest','/permissive-','/Zc:__cplusplus','/utf-8','/wd4582','/wd4583','/EHsc','/O2','/MD','/W4','/D_CRT_SECURE_NO_WARNINGS',*[f'/D{d}' for d in defines],*[f'/I{p}' for p in inc]]
+common=['/nologo','/std:c++latest','/permissive-','/clang:-Wno-enum-enum-conversion','/Zc:__cplusplus','/utf-8','/wd4582','/wd4583','/EHsc','/O2','/MD','/W4','/D_CRT_SECURE_NO_WARNINGS',*[f'/D{d}' for d in defines],*[f'/I{p}' for p in inc]]
 dll=OUT/'fd_experiment_anywhere_v04.dll'
 driver=['--no-default-config','--target=x86_64-pc-windows-msvc','--driver-mode=cl'] if llvm and compiler.name.startswith('clang-') else []
 mh_objects=[]
@@ -46,7 +47,7 @@ for source in ['buffer.c','hook.c','trampoline.c','hde/hde64.c']:
     r=subprocess.run([str(compiler),*driver,'/nologo','/O2','/MD','/TC',f'/I{MINHOOK}/include',str(MINHOOK/'src'/source),f'/Fo{target}','/c'],env=env,cwd=BUILD,text=True,encoding='utf-8',errors='replace',capture_output=True)
     if r.returncode:print(r.stdout+r.stderr);raise SystemExit(r.returncode)
     mh_objects.append(str(target))
-cmd=[str(compiler),*driver,*common,'/LD',str(ROOT/'native/scene.cpp'),f'/Fo{BUILD}/scene.obj',f'/Fe{dll}','/link',str(lib/'UE4SS.lib'),*mh_objects,'bcrypt.lib',f'/IMPLIB:{BUILD}/scene.lib']
+cmd=[str(compiler),*driver,*common,'/LD',str(ROOT/'native/scene.cpp'),f'/Fo{BUILD}/scene.obj',f'/Fe{dll}','/link',str(lib/'UE4SS.lib'),str(lib/'fmt.lib'),*mh_objects,f'/IMPLIB:{BUILD}/scene.lib']
 r=subprocess.run(cmd,env=env,cwd=BUILD,text=True,encoding='utf-8',errors='replace',capture_output=True)
 (BUILD/'compile.log').write_text(r.stdout+r.stderr,encoding='utf-8')
 if r.returncode:
@@ -64,5 +65,5 @@ if r.returncode:
 verification=json.loads(r.stdout)
 (ROOT/'native-verification.json').write_text(json.dumps(verification,indent=2)+'\n',encoding='utf-8')
 print(verification)
-report={'candidate':'1.0.6','dll_sha256':hashlib.sha256(dll.read_bytes()).hexdigest(),'runtime_verified':False,'sdk_commit':subprocess.check_output(['git','-C',str(SDK),'rev-parse','HEAD'],text=True).strip(),'runtime_required_sha256':'fe439e413adeb048b38243a0e3ea878459b7f879237e20b56845ea121f5316e5','shared_vendor_unchanged':True}
+report={'candidate':'1.0.7','dll_size':dll.stat().st_size,'runtime_verified':False,'sdk_commit':subprocess.check_output(['git','-C',str(SDK),'rev-parse','HEAD'],text=True).strip(),'compatibility':'runtime_scene_capabilities','shared_vendor_unchanged':True}
 (ROOT/'native-build.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')

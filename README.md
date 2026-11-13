@@ -1,56 +1,45 @@
-# Fallen Doll Experiment Anywhere · v1.0.6
+# ExperimentAnywhere v1.0.7 / 随意实验
 
-Playtest 独立 Mod，安装后默认开启，无快捷键。
+适配 Fallen Doll **Playtest 0.9.1**，支持桌面版与游戏原生 VR。默认启用，无快捷键。
+For Fallen Doll **Playtest 0.9.1**, Desktop and native VR. Enabled by default; no hotkey.
 
-- 放宽实验的场景、靠墙和设施放置限制。
-- 去掉受场景限制卡片的灰色遮罩与锁图标，保留适用场景图标、条件文字和预览提示。
-- 卡片复用、切换场景时恢复原显示状态。
+## 功能 / Features
 
-**不解锁尚未拥有的实验。** 本 Mod 不修改购买、所有权或云端解锁数据。
+- 解除已拥有实验的场景、靠墙及设施放置限制。
+- 去掉场景限制导致的灰色遮罩和锁图标，保留原来的场景图标、条件文字和预览提示。
+- VR 部署保留游戏原本选定的位置；桌面与 VR 分别使用各自的部署入口。
+- Removes scene, wall and facility placement restrictions for experiments you own.
+- Removes the scene-lock overlay while preserving scene icons, condition text and preview hints.
+- Preserves native VR placement and uses separate Desktop / VR deployment events.
 
-## 安装
+**不解锁尚未拥有的实验，不修改购买或云端所有权。** 不生成缺失的设施，姿势可能悬空或穿模。未逐项测试全部姿势。
+**Does not unlock unowned experiments or change purchases / cloud ownership.** Missing facilities are not spawned; floating or clipping is possible. Not every pose has been tested.
 
-解压提供的完整包 `FDExperimentAnywhere-Playtest-v1.0.6-with-UE4SS.zip`，执行：
+## 安装或更新 / Install or update
 
-```powershell
-.\Install-UE4SS.ps1
-.\Install-ExperimentAnywhere.ps1
-```
+1. 完全退出游戏。
+2. 下载 `FDExperimentAnywhere-Playtest-v1.0.7-with-UE4SS-drop-in.zip`，将包内 `Paralogue` 文件夹放入游戏安装目录，合并并覆盖同名文件。
+3. 正常启动桌面版或原生 VR。
 
-已有兼容 UE4SS 可下载仅 Mod 包并执行第二步。自定义游戏目录时，两条命令均添加 `-GameRoot '游戏根目录'`。安装程序保留已有 UE4SS 设置和其他 Mod；需要更新运行库时先手动关闭游戏，安装后手动启动。
+1. Close the game completely.
+2. Download `FDExperimentAnywhere-Playtest-v1.0.7-with-UE4SS-drop-in.zip`. Copy its `Paralogue` folder into the game installation directory; merge folders and replace matching files.
+3. Launch Desktop or native VR as usual.
 
-只更新 Lua 时可使用 `-StageForNextLaunch`，下次手动重启生效。v1.0.6 更新了原生模块，安装前需手动关闭游戏。
+**已包含 UE4SS，无需运行安装脚本。** 自行修改过 `UE4SS-settings.ini` 时请保留原文件。若曾在 `mods.txt` 手动禁用，请将对应项设为 `fd_experiment_anywhere : 1`。
+**UE4SS included; no installer script is needed.** Keep your existing `UE4SS-settings.ini` if customized. If previously disabled in `mods.txt`, set `fd_experiment_anywhere : 1`.
 
-## v1.0.6 更新
+正确路径 / Expected path:
+`Paralogue/Binaries/Win64/ue4ss/Mods/fd_experiment_anywhere/Scripts/main.lua`
 
-修复 VR 预览正确、确认部署后发生偏移的问题：VR 保留游戏根据手柄选定位置更新的预览角色坐标，停止执行桌面模式的固定距离定位。保留场景提示和场景限制解除，不增加扫描或周期位置写入。用户已确认本次 VR 部署偏移修复有效。
+## 卸载 / Uninstall
 
-## v1.0.5 更新
+完全退出游戏，移出 `Paralogue/Binaries/Win64/ue4ss/Mods/fd_experiment_anywhere` 文件夹。其他 Mod 使用 UE4SS 时请保留运行库。
+Close the game and move the folder above out of the installation. Keep UE4SS if other Mods use it.
 
-修复 VR 预览管理器和预览组使用派生类型时无法绑定的问题，使场景限制处理能够进入 VR 流程。保留原有卡片缓存和每轮最多四张卡片的检查上限，不增加周期扫描。后续 v1.0.6 的 VR 测试已确认可选择、部署受场景限制的实验。
+## v1.0.7
 
-## v1.0.4 更新
+适配 Playtest 0.9.1 的运行时字段和函数布局；使用运行时能力检查替代旧的固定版本校验。保留卡片缓存、每轮最多四张卡片的复核上限，以及原有视觉提示。
+Updates runtime field and function bindings for Playtest 0.9.1, using runtime capability checks instead of the old fixed-build check. Preserves card caching, the four-card maintenance budget and original visual hints.
 
-稳定卡片列表与提交内容复用缓存，每轮最多复核四张卡片内部控件，减少卡片数量增加时的周期检查开销。首次发现、新建卡片或换图时仍需要初始化列表。原生 Hook 和放置规则保持原版本，实际性能需手动重启验证。
-
-## v1.0.3 更新
-
-取消未变化卡片的两秒集中刷新，卡片内部检查改为只读属性读取。新增卡片或控件变化时提交绑定，原生 Hook 继续处理游戏重新计算的锁定状态。原生放置模块保持原版本；本次物理表现仍需手动重启验证。
-
-## v1.0.2 更新
-
-卡片发现改用 UE4SS 对象创建通知；稳定实验不再每两秒扫描全局对象。新增卡片、换图或缓存对象失效时刷新，卡片复用与原有视觉提示继续保留。通知不可用时自动恢复两秒发现。原生放置模块与 v1.0 一致；新版物理表现需手动重启确认。
-
-## v1.0.1 更新
-
-稳定场景管理器复用发现缓存，换图或对象失效时刷新。空卡片查询最多每两秒重查，未变化的空列表只提交一次。卡片发现和复用仍保留两秒刷新；原生放置模块与 v1.0 一致。性能改善需手动重启游戏确认。
-
-## 卸载
-
-手动关闭游戏后执行 `Uninstall-ExperimentAnywhere.ps1`。只移除此 Mod，保留共享 UE4SS 和其他 Mod；备份在游戏目录的 `FDExperimentAnywhere-backups`。
-
-## 支持范围
-
-仅支持经过校验的 Playtest 主程序、脚本包和 UE4SS，版本不符时停止启用。桌面功能以及本次 VR 卡片选择、部署和落点修复已通过用户实测；全部姿势未逐项验证。不生成缺失的固定设施，相关姿势可能悬空或穿模。不适用于 Demo 或 Legacy。
-
-开发构建见 [BUILDING.md](BUILDING.md)，第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+不适用于 Demo 或 Legacy。开发和打包见 `BUILDING.md`，第三方许可见 `THIRD_PARTY_NOTICES.md`。
+Not for Demo or Legacy. See `BUILDING.md` and `THIRD_PARTY_NOTICES.md` for development and licenses.

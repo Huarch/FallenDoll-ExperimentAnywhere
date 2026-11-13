@@ -102,6 +102,7 @@ StaticFindObject=function(path)
   if path=='/Script/UMG.CanvasPanel' then return panel_class end
   if static[path] then return static[path] end
   local o=object(path)
+  if path=='/Script/Engine.Default__KismetSystemLibrary' then function o:GetCommandLine() return fixture_vr and '-vr' or '-nohmd' end end
   if path=='/Script/Engine.GameplayStatics:GetPlayerPawn' then
     setmetatable(o,{__call=function(self,library,world,index)
       engine_calls=engine_calls+1;assert(world==world1 and index==0)
@@ -185,7 +186,7 @@ package.loadlib=function(path,symbol)
     local stream=assert(io.open(fd_folder..'scene-bind.txt','rb'))
     last_payload=stream:read('*a');stream:close()
     local magic,pid,stamp,count=last_payload:match('^(%S+) (%d+) (%x+) (%d+)\n')
-    assert(magic=='FD_SCENE_2' and pid=='9001' and stamp=='abcdef12345678' and count=='20')
+    assert(magic=='FD_SCENE_2' and pid=='9001' and stamp=='abcdef12345678' and count=='23')
     last_slots={}
     for line in last_payload:gmatch('\n(%x+)\n?') do last_slots[#last_slots+1]=tonumber(line,16) end
     -- gmatch's newline consumption differs between Lua versions; split lines.
@@ -193,9 +194,11 @@ package.loadlib=function(path,symbol)
     for line in last_payload:gmatch('[^\n]+') do
       if first then first=false else last_slots[#last_slots+1]=tonumber(line,16) end
     end
-    assert(#last_slots==20)
-    for _,i in ipairs({1,2,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20}) do assert(last_slots[i]>0) end
+    assert(#last_slots==23)
+    for _,i in ipairs({1,2,6,7,11,12,13,14,15,16,17,18,19,20,21,22,23}) do assert(last_slots[i]>0) end
     assert(last_slots[17]==image_class.address)
+    assert(last_slots[10]==0)
+    assert((fixture_vr and last_slots[8]==0 and last_slots[9]>0) or (not fixture_vr and last_slots[8]>0 and last_slots[9]==0))
     local active=last_slots[3]>0 and last_slots[4]>0 and last_slots[5]>0
     native_ready=active and not fail_bind
     native_error=fail_bind and 'invalid_bind' or (active and 'ready' or 'idle')
@@ -532,7 +535,7 @@ temp, lua, messages = fixture()
 with temp:
     step(lua);step(lua)
     g=lua.globals()
-    assert len(g.last_slots)==20
+    assert len(g.last_slots)==23
     assert triple(lua,g.card1)==(g.card1.address,g.lock1.address,g.mask1.address)
     assert triple(lua,g.card2)==(g.card2.address,g.lock2.address,g.mask2.address)
     assert g.card2.IsNoOwnCard==1
@@ -655,6 +658,13 @@ for count in (20,100):
         assert triple(lua,tail)[1]==tail.img_Lock.address
         workloads.append({'cards':count,'steady_ticks':25,'slot_checks':100,'world_checks':100,'global_queries':0,'unchanged_native_refreshes':0,'initial_slot_checks':initial_slot_reads})
 checks.append('20 and 100 card catalogues both perform exactly four slot/world checks per stable tick; unchanged payload never republishes; tail corruption/recovery completes within bounded cycle')
+
+for is_vr in (False, True):
+    temp, lua, _ = fixture(fixture_vr=is_vr)
+    with temp:
+        step(lua);step(lua)
+        assert lua.globals().native_ready
+checks.append('Desktop and VR bind only their own named deployment event; the other mode has zero input slots')
 
 result = {'passed': True, 'game_used': False, 'native_status_simulated': True, 'checks': checks,'scan_workloads':workloads}
 (ROOT / 'scene-lua-verification.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')

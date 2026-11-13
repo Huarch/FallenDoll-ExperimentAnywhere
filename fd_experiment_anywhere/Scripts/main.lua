@@ -24,6 +24,35 @@ local function actual(object)
     local okay,name=pcall(function() return object:GetFullName() end)
     return okay and type(name)=='string' and not name:find('Default__',1,true)
 end
+local launch_vr
+local function detect_mode()
+    if launch_vr~=nil then return launch_vr end
+    local okay,system=pcall(StaticFindObject,'/Script/Engine.Default__KismetSystemLibrary')
+    if okay and valid(system) then
+        local read,command=pcall(function()return system:GetCommandLine()end)
+        if read and type(command)~='string' and command then
+            read,command=pcall(function()return command:ToString()end)
+        end
+        if read and type(command)=='string' then
+            local requested=false
+            for part in command:lower():gmatch('%S+') do
+                local token=part:gsub('^"',''):gsub('"$','')
+                if token=='-nohmd' or token=='-novr' then launch_vr=false;return false end
+                if token=='-vr' then requested=true end
+            end
+            if requested then launch_vr=true;return true end
+        end
+    end
+    for _,path in ipairs({'/Script/XRBase.Default__HeadMountedDisplayFunctionLibrary','/Script/HeadMountedDisplay.Default__HeadMountedDisplayFunctionLibrary'}) do
+        local found,xr=pcall(StaticFindObject,path)
+        if found and valid(xr) then
+            local called,enabled=pcall(function()return xr:IsHeadMountedDisplayEnabled()end)
+            if called and type(enabled)=='boolean' then launch_vr=enabled;return enabled end
+        end
+    end
+    -- The native scene must still be a valid local manager before binding.
+    launch_vr=false;return false
+end
 local function world_of(object)
     if not valid(object) then return nil end
     local okay,world=pcall(function() return object:GetWorld() end)
@@ -91,9 +120,7 @@ local paths={
     false,false,false,
     '/Script/Engine.Default__KismetSystemLibrary',
     '/Script/Angelscript.A_ClientHPreviewManager:ReceiveTick',
-    '/Script/Angelscript.A_ClientHPreviewManager:InpActEvt_LeftMouseButton_K2Node_InputKeyEvent_12',
-    '/Script/Angelscript.A_ClientHPreviewManager:InpActEvt_IA_Click_Trigger_Left_K2Node_EnhancedInputActionEvent_0',
-    '/Script/Angelscript.A_ClientHPreviewManager:InpActEvt_IA_Click_Trigger_Right_K2Node_EnhancedInputActionEvent_1',
+    false,false,false,
     '/Script/Engine.Actor:K2_GetActorLocation',
     '/Script/Engine.PlayerCameraManager:GetCameraRotation',
     '/Script/Engine.Actor:K2_SetActorLocation',
@@ -104,6 +131,9 @@ local paths={
     '/Script/UMG.Widget:GetParent',
     '/Script/UMG.Widget:GetVisibility',
     '/Script/UMG.Widget:SetVisibility',
+    '/Script/Angelscript.U_UI_SelectMoodPose',
+    '/Script/Engine.HitResult',
+    '/Script/Angelscript.A_ClientHPreviewGroup:EnableCanSelectPos',
 }
 local slots,functions={},{}
 local static_ready=false
@@ -113,6 +143,7 @@ local selection_refreshed_at
 local selection_refresh_error
 local selection_reported=false
 local native_ready=false
+local deployment_ready=false
 local entries={}
 local child_bindings={}
 local selection_snapshot
@@ -157,6 +188,12 @@ local function objects(class)
 end
 local function resolve()
     if static_ready then return true end
+    local vr=detect_mode()
+    -- New input managers expose one named deployment event per launch mode.
+    -- An unavailable input path in the other mode cannot block this mode.
+    paths[8]=not vr and '/Script/Angelscript.A_ClientHPreviewManager:OnInputPlace' or false
+    paths[9]=vr and '/Script/Angelscript.A_VR_HPreviewManager:OnVRPlace' or false
+    paths[10]=false
     for index,path in ipairs(paths) do
         if path and not valid(slots[index]) then
             local okay,object=pcall(StaticFindObject,path)
@@ -179,9 +216,9 @@ end
 local function publish(manager,camera,pawn)
     if not initial then return not manager,'native helper not loaded' end
     local values={}
-    for index=1,20 do values[index]=address(slots[index]) end
+    for index=1,#paths do values[index]=address(slots[index]) end
     values[3],values[4],values[5]=address(manager),address(camera),address(pawn)
-    local payload=string.format('FD_SCENE_2 %s %s 20\n',initial.pid,initial.created)
+    local payload=string.format('FD_SCENE_2 %s %s %d\n',initial.pid,initial.created,#paths)
     for _,value in ipairs(values) do payload=payload..string.format('%x\n',value) end
     if payload==published then return true end
     -- Windows rename cannot replace an existing file. Publish a closed complete
@@ -202,6 +239,7 @@ local function publish(manager,camera,pawn)
         return false,status_error or current.reason
     end
     published=payload;native_ready=active and current.ready
+    deployment_ready=native_ready and current.reason=='ready'
     return true
 end
 local function reset()
@@ -425,7 +463,8 @@ local function observe()
     if not okay then report('waiting: '..tostring(problem));return end
     if native_ready and manager then
         local refreshed,why=publish_selection(world)
-        if refreshed then report('native scene candidate bound; original placement hints retained')
+        if not deployment_ready then report('card scene restrictions enabled; placement waiting for verified private script layout')
+        elseif refreshed then report('native scene candidate bound; original placement hints retained')
         else report('native scene candidate bound; panel observation waiting: '..tostring(why)) end
     else report('idle: native experiment observer has no local preview binding') end
 end
@@ -462,4 +501,4 @@ LoopAsync(1000,function()
     end)
     return false
 end)
-log('v1.0.6 startup observer armed; VR inherited preview types supported; native VR placement preserved; card discovery='..(card_signals and 'construction signals' or 'two-second fallback')..'; steady child-check budget=4; changed-bindings-only refresh; default enabled; no shortcuts')
+log('v1.0.7 startup observer armed; runtime scene capabilities checked; mode-specific deployment events; native VR placement preserved; card discovery='..(card_signals and 'construction signals' or 'two-second fallback')..'; steady child-check budget=4; changed-bindings-only refresh; default enabled; no shortcuts')
