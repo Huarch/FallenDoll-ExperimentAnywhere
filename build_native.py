@@ -1,6 +1,6 @@
 """Build an isolated helper against the locally available matching UE4SS SDK."""
 from pathlib import Path
-import subprocess, xml.etree.ElementTree as ET, os, json, shutil
+import subprocess, xml.etree.ElementTree as ET, os, json, shutil, sys
 ROOT=Path(__file__).resolve().parent
 SDK=Path(os.environ.get('UE4SS_SDK_ROOT',str(ROOT.parent.parent/'fallen-doll-playtest/.artifacts/ue4ss-fork-diagnostic')))
 BUILD=ROOT/'_build';BUILD.mkdir(exist_ok=True)
@@ -44,7 +44,7 @@ driver=['--no-default-config','--target=x86_64-pc-windows-msvc','--driver-mode=c
 mh_objects=[]
 for source in ['buffer.c','hook.c','trampoline.c','hde/hde64.c']:
     target=BUILD/('minhook-'+Path(source).stem+'.obj')
-    r=subprocess.run([str(compiler),*driver,'/nologo','/O2','/MD','/TC',f'/I{MINHOOK}/include',str(MINHOOK/'src'/source),f'/Fo{target}','/c'],env=env,cwd=BUILD,text=True,encoding='utf-8',errors='replace',capture_output=True)
+    r=subprocess.run([str(compiler),*driver,'/nologo','/O2','/MD','/TC',f'/I{MINHOOK}/include',f'/I{MINHOOK}/src',str(ROOT/'native/minhook_buffer.c' if source=='buffer.c' else MINHOOK/'src'/source),f'/Fo{target}','/c'],env=env,cwd=BUILD,text=True,encoding='utf-8',errors='replace',capture_output=True)
     if r.returncode:print(r.stdout+r.stderr);raise SystemExit(r.returncode)
     mh_objects.append(str(target))
 cmd=[str(compiler),*driver,*common,'/LD',str(ROOT/'native/scene.cpp'),f'/Fo{BUILD}/scene.obj',f'/Fe{dll}','/link',str(lib/'UE4SS.lib'),str(lib/'fmt.lib'),*mh_objects,f'/IMPLIB:{BUILD}/scene.lib']
@@ -53,6 +53,10 @@ r=subprocess.run(cmd,env=env,cwd=BUILD,text=True,encoding='utf-8',errors='replac
 if r.returncode:
     print((r.stdout+r.stderr)[-6000:]);raise SystemExit(r.returncode)
 print('Native DLL compiled; compiler diagnostics saved privately.')
+if '--build-only' in sys.argv:
+    report={'candidate':'1.0.11','dll_size':dll.stat().st_size,'runtime_verified':False,'compatibility':'runtime_scene_capabilities','allocator':'VirtualAlloc2 with bounded rel32 fallback','fixture_run':False}
+    (ROOT/'native-build.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+    raise SystemExit(0)
 fixture=BUILD/'scene-fixture.exe'
 fixture_cmd=[str(compiler),*driver,*common,str(ROOT/'native/scene_fixture.cpp'),f'/Fo{BUILD}/scene-fixture.obj',f'/Fe{fixture}','/link','bcrypt.lib']
 r=subprocess.run(fixture_cmd,env=env,cwd=BUILD,text=True,encoding='utf-8',errors='replace',capture_output=True)
@@ -65,5 +69,5 @@ if r.returncode:
 verification=json.loads(r.stdout)
 (ROOT/'native-verification.json').write_text(json.dumps(verification,indent=2)+'\n',encoding='utf-8')
 print(verification)
-report={'candidate':'1.0.7','dll_size':dll.stat().st_size,'runtime_verified':False,'sdk_commit':subprocess.check_output(['git','-C',str(SDK),'rev-parse','HEAD'],text=True).strip(),'compatibility':'runtime_scene_capabilities','shared_vendor_unchanged':True}
+report={'candidate':'1.0.11','dll_size':dll.stat().st_size,'runtime_verified':False,'sdk_commit':subprocess.check_output(['git','-C',str(SDK),'rev-parse','HEAD'],text=True).strip(),'compatibility':'runtime_scene_capabilities','shared_vendor_unchanged':True}
 (ROOT/'native-build.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')

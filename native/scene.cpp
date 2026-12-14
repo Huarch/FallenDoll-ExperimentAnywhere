@@ -13,6 +13,9 @@
 #include <Unreal/CoreUObject/UObject/UnrealType.hpp>
 #include <Unreal/Property/FEnumProperty.hpp>
 #include <MinHook.h>
+extern "C" const char *FDMinHookAllocatorMode(void);
+extern "C" DWORD FDMinHookVirtualAlloc2Error(void);
+extern "C" BOOL FDMinHookReserveEarly(void* origin);
 #endif
 #include <array>
 #include <cmath>
@@ -80,7 +83,7 @@ struct Layout {
     uint32_t target{},characters{},card_id{},rooms{},is_lock{},is_experience{},is_no_own{},lock_group{},img_lock{};
     // These two AngelScript-private fields require separate script-layout
     // evidence; absent evidence disables deployment mutation, not card display.
-    uint32_t can_select{},current_color{};
+    uint32_t can_select{},current_color{},manager_card_id{};
 };
 static Layout layout;
 static bool placement_ready;
@@ -382,8 +385,12 @@ static uintptr_t preview(uintptr_t manager) {
     uintptr_t p=load<uintptr_t>(manager+layout.preview);
     return derives(p,slots[GroupClass]) && (!placement_ready || (readable(p+layout.can_select,1)&&readable(p+layout.current_color,1)))?p:0;
 }
-struct Frame {uintptr_t context,function;Identity preview;unsigned char color;};
+struct Frame {
+    uintptr_t context,function;Identity manager,preview;
+    int32_t card_id;unsigned char color,location,lock_position;
+};
 static thread_local std::vector<Frame> frames;
+#include "confirmation.h"
 static thread_local bool moving;
 static void move_free(uintptr_t manager,bool force=false);
 static void pre(H::TCallbackIterationData<void>&,U::UObject* context,U::UFunction* fn,void* params) {
@@ -401,8 +408,16 @@ static void pre(H::TCallbackIterationData<void>&,U::UObject* context,U::UFunctio
     if(!p)return;
     auto id=identity(p);auto color=load<unsigned char>(p+layout.current_color);
     if(color>1 || load<unsigned char>(p+layout.can_select)>1)return;
-    frames.push_back({c,f,id,color});
-    // CanSelectPos, VR UI hit checks, original requests and visual materials stay intact.
+    auto location=load<unsigned char>(c+layout.location),locked=load<unsigned char>(c+layout.lock_position);
+    if(location>2 || locked>1)return;
+    int32_t card_id=load<int32_t>(c+layout.manager_card_id);
+    frames.push_back({c,f,identity(c),id,card_id,color,location,locked});
+    // OnInputPlace recalculates validity before consuming current_color. Scope
+    // the card's placement constraints to this synchronous confirmation only.
+    // CanSelectPos remains the original resource-loading delay; VR UI hit
+    // checks and the original network request retain their own guards.
+    *reinterpret_cast<unsigned char*>(c+layout.location)=0;
+    *reinterpret_cast<unsigned char*>(c+layout.lock_position)=0;
     *reinterpret_cast<unsigned char*>(p+layout.current_color)=0;
     ++scoped_count;
 }
@@ -470,6 +485,12 @@ static void post(H::TCallbackIterationData<void>&,U::UObject* context,U::UFuncti
     clear_card_context(c);
     if(!frames.empty() && frames.back().context==c && frames.back().function==f){
         Frame frame=frames.back();frames.pop_back();
+        // A successful confirmation may replace the preview or its selected
+        // card. Restore only the same live manager/card and preview identities.
+        if(live(frame.manager) && load<int32_t>(frame.context+layout.manager_card_id)==frame.card_id) {
+            *reinterpret_cast<unsigned char*>(frame.context+layout.location)=frame.location;
+            *reinterpret_cast<unsigned char*>(frame.context+layout.lock_position)=frame.lock_position;
+        }
         if(live(frame.preview))*reinterpret_cast<unsigned char*>(frame.preview.pointer+layout.current_color)=frame.color;
     }
     if(f==slots[Tick] && c==slots[Manager])move_free(c);
@@ -483,6 +504,16 @@ extern "C" __declspec(dllexport) int scene_init(void*) {
     const wchar_t* name=std::wcsrchr(file,L'\\');
     if(!name || _wcsicmp(name+1,L"Paralogue-Win64-Shipping.exe")){error="unsupported_executable_name";status();return 0;}
     if(!GetModuleHandleW(L"UE4SS.dll")){error="unsupported_ue4ss_api";status();return 0;}
+#ifndef FD_SCENE_TEST
+    // Reserve before loading a room. Scene hooks still wait for a verified
+    // local binding. This call only pins one small trampoline page.
+    auto* dos=reinterpret_cast<IMAGE_DOS_HEADER*>(image);
+    auto* nt=reinterpret_cast<IMAGE_NT_HEADERS64*>(image+dos->e_lfanew);
+    if(dos->e_magic==IMAGE_DOS_SIGNATURE && nt->Signature==IMAGE_NT_SIGNATURE){
+        bool reserved=FDMinHookReserveEarly(reinterpret_cast<void*>(image+nt->OptionalHeader.SizeOfImage/2));
+        char line[192];std::snprintf(line,sizeof(line),"startup trampoline reserve=%s allocator=%s allocation_error=%lu",reserved?"ready":"failed",FDMinHookAllocatorMode(),static_cast<unsigned long>(FDMinHookVirtualAlloc2Error()));log(line);
+    }
+#endif
     error="waiting_for_bind";status();return 0;
 }
 extern "C" __declspec(dllexport) int scene_bind(void*) {
@@ -511,6 +542,10 @@ extern "C" __declspec(dllexport) int scene_bind(void*) {
         restore_all_visuals();ready=false;selection_cards.clear();error="idle";status();return 0;
     }
     binding_thread=GetCurrentThreadId();
+    if(placement_ready&&!install_confirmation()){
+        placement_ready=false;
+        log("confirmation collision capability unavailable; original deployment checks retained");
+    }
     prepare_deployment_diagnostics();
     static bool selection_failed;
     if(!selection_failed && !install_selection()){

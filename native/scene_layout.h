@@ -2,7 +2,7 @@
 #ifdef FD_SCENE_TEST
 static bool resolve_layout() {
     layout={0x2f0,0x790,0x820,0x854,0x9fa,0x9fb,0x2c0,0x2c8,0x368,0x4e0,0x4f0,0x4f1,0x4f2,0x338,0x630,0x311,0x312};
-    placement_ready=true;return true;
+    layout.manager_card_id=layout.card_data;placement_ready=true;return true;
 }
 #else
 static U::FProperty* scene_property(uintptr_t owner,const wchar_t* name) {
@@ -96,7 +96,7 @@ static bool resolve_layout() {
       ||!scene_offset<U::FObjectProperty>(slots[GroupClass],L"Target",8,next.target)
       ||!scene_offset<U::FArrayProperty>(slots[GroupClass],L"CharacterList",16,next.characters)
       ||!scene_offset<U::FIntProperty>(card,L"ID",4,relative))return false;
-    next.card_id=pose_data+relative;
+    next.card_id=pose_data+relative;next.manager_card_id=next.card_data+relative;
     if(!byte_array(card,L"CardBelongToRoom",relative) && !byte_array(card,L"RoomTypes",relative))return false;
     next.rooms=pose_data+relative;
     if(!scene_offset<U::FEnumProperty>(card,L"Location",1,relative))return false;

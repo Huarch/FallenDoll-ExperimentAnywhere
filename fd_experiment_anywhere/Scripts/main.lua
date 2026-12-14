@@ -486,6 +486,9 @@ if type(RegisterLoadMapPostHook)=='function' then
     local okay,problem=pcall(RegisterLoadMapPostHook,function() reset() end)
     if not okay then report('map lifecycle observer unavailable: '..tostring(problem)) end
 end
+-- Startup-only native preparation reserves memory, without scene hooks or
+-- actor discovery. Deployment hooks still require a verified local binding.
+load_native()
 local ticks=0
 LoopAsync(1000,function()
     queue(function()
@@ -501,4 +504,4 @@ LoopAsync(1000,function()
     end)
     return false
 end)
-log('v1.0.7 startup observer armed; runtime scene capabilities checked; mode-specific deployment events; native VR placement preserved; card discovery='..(card_signals and 'construction signals' or 'two-second fallback')..'; steady child-check budget=4; changed-bindings-only refresh; default enabled; no shortcuts')
+log('v1.0.11 startup observer armed; scoped post-evaluation collision override; runtime scene capabilities checked; mode-specific deployment events; native VR placement preserved; card discovery='..(card_signals and 'construction signals' or 'two-second fallback')..'; steady child-check budget=4; changed-bindings-only refresh; default enabled; no shortcuts')

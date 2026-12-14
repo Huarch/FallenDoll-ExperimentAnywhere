@@ -11,6 +11,10 @@ struct FixtureWidget {uintptr_t parent{};unsigned char visibility{};};
 static std::unordered_map<uintptr_t,FixtureWidget> widgets;
 static uintptr_t fixture_mask;
 static bool fixture_room_compatible;
+static void __fastcall fake_evaluate(void*,void* manager){
+    auto group=preview(reinterpret_cast<uintptr_t>(manager));
+    if(group)*reinterpret_cast<unsigned char*>(group+layout.current_color)=1;
+}
 static Vec pawn_pos{10,20,100},camera_rot{0,0,0};
 static int32_t __fastcall fake_set_lock(void* self,bool no_owned,bool experience){
     ++fixture_set_lock_calls;
@@ -64,17 +68,37 @@ int main(){
     auto color=reinterpret_cast<unsigned char*>(group+0x312),wait=reinterpret_cast<unsigned char*>(group+0x311);*color=1;*wait=1;
     H::TCallbackIterationData<void> info;
     moving=true; // Gate fixture intentionally avoids geometry until below.
+    auto location=reinterpret_cast<unsigned char*>(manager+0x820),locked=reinterpret_cast<unsigned char*>(manager+0x854);
+    *location=1;*locked=1;
     pre(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[Click]),nullptr);
     check(*color==0&&*wait==1&&frames.size()==1);
-    post(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[Click]),nullptr);check(*color==1&&frames.empty());
+    check(*location==0&&*locked==0);
+    // The actual game still rejects collisions in its Location=0 branch.
+    // Only the original evaluator's completed result is scoped at confirmation.
+    original_evaluate=fake_evaluate;
+    evaluate_confirmation(nullptr,reinterpret_cast<void*>(manager));
+    check(*color==0&&*wait==1);
+    post(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[Click]),nullptr);
+    check(*color==1&&frames.empty()&&*location==1&&*locked==1);
+    evaluate_confirmation(nullptr,reinterpret_cast<void*>(manager));
+    check(*color==1&&frames.empty()); // Original preview evaluation is retained.
     pre(info,reinterpret_cast<U::UObject*>(member1),reinterpret_cast<U::UFunction*>(slots[Click]),nullptr);check(*color==1&&frames.empty());
     pre(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[Tick]),nullptr);check(*color==1&&frames.empty());
     *wait=0;pre(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[VRLeft]),nullptr);check(*wait==0&&*color==0);
-    post(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[VRLeft]),nullptr);check(*color==1);
+    evaluate_confirmation(nullptr,reinterpret_cast<void*>(manager));check(*wait==0&&*color==0);
+    post(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[VRLeft]),nullptr);
+    check(*color==1&&*wait==0&&*location==1&&*locked==1);
+    // A replacement card must never inherit restored constraints from a
+    // previous confirmation on the same manager object.
+    pre(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[Click]),nullptr);
+    int32_t replacement_card=2;put(reinterpret_cast<unsigned char*>(manager),0x790,&replacement_card,4);
+    post(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[Click]),nullptr);
+    check(*location==0&&*locked==0&&*wait==0&&frames.empty());
+    *location=1;*locked=1;
     pre(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[Click]),nullptr);
     int32_t changed=999;put(items.data(),20*24+16,&changed,4);
     post(info,reinterpret_cast<U::UObject*>(manager),reinterpret_cast<U::UFunction*>(slots[Click]),nullptr);check(*color==0&&frames.empty());*color=1;
-    moving=false;*wait=1;
+    moving=false;*wait=1;*locked=0;
     struct Members{uintptr_t data;int32_t num,max;};std::array<uintptr_t,2> members{member1,member2};Members a{reinterpret_cast<uintptr_t>(members.data()),2,2};put(reinterpret_cast<unsigned char*>(group),0x2c8,&a,16);put(reinterpret_cast<unsigned char*>(group),0x2c0,&target,8);
     *reinterpret_cast<unsigned char*>(manager+0x820)=1;
     // Target location handler reads the root's most recent position.
